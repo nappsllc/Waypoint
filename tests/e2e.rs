@@ -109,7 +109,15 @@ impl Home {
             std::fs::copy("/bin/sh", &sh).unwrap();
         }
         // `exec`-less: the app stays the parent while waypoint runs.
-        self.cmd(sh.to_str().unwrap()).args(["-c", &format!("'{BIN}' '{url}'; true")]).output().unwrap()
+        // (A fresh copy can be "text file busy" for a moment: another
+        // test's fork may still hold it open for writing.)
+        for _ in 0..50 {
+            match self.cmd(sh.to_str().unwrap()).args(["-c", &format!("'{BIN}' '{url}'; true")]).output() {
+                Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => std::thread::sleep(Duration::from_millis(20)),
+                r => return r.unwrap(),
+            }
+        }
+        panic!("{} stayed busy", sh.display())
     }
 
     /// The browsers started so far, waiting up to 3 s for `n` of them.
