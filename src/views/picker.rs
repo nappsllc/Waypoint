@@ -697,9 +697,9 @@ fn min_size(cfg: &Config) -> (u32, u32) {
     (420, (HEAD_H + th + 8.0 + FOOT_H).round() as u32)
 }
 
-/// Show the picker for `url` (opened from `source`) until a profile is
-/// chosen or it is closed.
-pub fn run(url: String, source: Option<String>) {
+/// The picker for `url` (opened from `source`), and its window size and
+/// smallest size.
+fn build(url: String, source: Option<String>) -> (Picker, (u32, u32), (u32, u32)) {
     let cfg = config::load();
     let all = crate::browsers::detect(&cfg);
     let shown: Vec<Target> = all.iter().filter(|t| !t.hidden).cloned().collect();
@@ -736,18 +736,258 @@ pub fn run(url: String, source: Option<String>) {
     p.cols_at = p.cols();
     // The size the user dragged it to last time.
     let min = min_size(&cfg);
-    let mut st = config::load_state();
+    let st = config::load_state();
     let (w, h) = st.picker_window.map_or((w, h), |(sw, sh)| (sw.max(min.0), sh.max(min.1)));
     let start = last.and_then(|id| p.targets.iter().position(|t| t.id == id)).and_then(|t| p.order.iter().position(|&o| o == t));
     p.select(start.unwrap_or(0));
+    (p, (w, h), min)
+}
+
+/// Show the picker for `url` (opened from `source`) until a profile is
+/// chosen or it is closed.
+pub fn run(url: String, source: Option<String>) {
+    let (mut p, (w, h), min) = build(url, source);
     run_page(&mut p, "Open with", w, h, true, Some(min));
     let now = (p.w.round() as u32, p.h.round() as u32);
     if p.w > 0.0 && now != (w, h) {
-        st = config::load_state();
+        let mut st = config::load_state();
         st.picker_window = Some(now);
         let _ = config::save_state(&st);
     }
     if p.settings {
         crate::platform::spawn_self(&["--settings"]);
+    }
+}
+
+// (The made-up home has Linux browsers.)
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::super::sim::Sim;
+    use super::*;
+    use crate::testenv;
+    use crate::wind::Mods;
+
+    fn picker(url: &str, source: Option<&str>) -> Sim<Picker> {
+        let (p, (w, h), _) = build(url.into(), source.map(str::to_string));
+        Sim::new(p, w, h, 1.0)
+    }
+
+    /// The middle of tile `n` on screen (logical px).
+    fn tile(s: &Sim<Picker>, n: usize) -> (f32, f32) {
+        let p = &s.page;
+        let grid_w = p.cols() as f32 * (p.tile().0 + GAP) - GAP;
+        let gx = ((s.w as f32 - grid_w) / 2.0).round();
+        let r = p.tile_rect(n).unwrap();
+        (gx + r.x + r.w / 2.0, HEAD_H - p.scroll + r.y + r.h / 2.0)
+    }
+
+    #[test]
+    fn shows_every_profile_grouped_by_browser() {
+        let _g = testenv::lock();
+        let s = picker("https://github.com/acme/repo?x=1", Some("slack"));
+        let names: Vec<String> = s.page.order.iter().map(|&t| s.page.targets[t].label()).collect();
+        assert_eq!(names.len(), 4, "{names:?}");
+        assert!(names[0].ends_with("Chrome") && names[2].ends_with("Firefox"), "{names:?}");
+        assert!(s.has("open") && s.has("cancel") && s.has("add_rule") && s.has("group"));
+        let p = s.problems();
+        assert!(p.is_empty(), "{p:?}");
+        s.save("picker");
+    }
+
+    #[test]
+    fn a_number_key_opens_that_profile_and_remembers_it() {
+        let _g = testenv::lock();
+        let mut s = picker("https://github.com/x", Some("Slack"));
+        s.type_text("2");
+        assert!(s.done());
+        let l = testenv::launched(1);
+        assert_eq!(l, vec!["google-chrome --profile-directory=Profile 1 https://github.com/x"]);
+        let last = config::load_state().last.unwrap();
+        assert_eq!((last.target.as_str(), last.source.as_deref(), last.follow), ("chrome:Profile 1", Some("Slack"), 0));
+    }
+
+    #[test]
+    fn arrows_and_enter_open_the_selected_tile() {
+        let _g = testenv::lock();
+        let mut s = picker("https://example.com", None);
+        s.key(key::END);
+        assert_eq!(s.page.sel, 3);
+        s.key(key::HOME);
+        s.key(key::RIGHT);
+        s.key(key::RIGHT);
+        s.key(key::LEFT);
+        assert_eq!(s.page.sel, 1);
+        s.key(key::DOWN);
+        s.key(key::UP);
+        s.key(key::RETURN);
+        assert!(s.done());
+        assert_eq!(testenv::launched(1), vec!["google-chrome --profile-directory=Profile 1 https://example.com"]);
+    }
+
+    #[test]
+    fn a_click_on_a_tile_opens_it() {
+        let _g = testenv::lock();
+        let mut s = picker("https://example.com", None);
+        let (x, y) = tile(&s, 3);
+        s.hover(x, y);
+        assert_eq!(s.page.sel, 3);
+        s.click(x, y);
+        assert!(s.done());
+        assert_eq!(testenv::launched(1), vec!["firefox -P dev https://example.com"]);
+    }
+
+    #[test]
+    fn open_button_and_starting_on_the_last_profile() {
+        let _g = testenv::lock();
+        config::remember_last("firefox:default-release", None, 0, None);
+        let mut s = picker("https://example.com", None);
+        assert_eq!(s.page.order[s.page.sel], s.page.targets.iter().position(|t| t.id == "firefox:default-release").unwrap());
+        s.click_id("open");
+        assert_eq!(testenv::launched(1), vec!["firefox -P default-release https://example.com"]);
+    }
+
+    #[test]
+    fn esc_and_cancel_open_nothing() {
+        let _g = testenv::lock();
+        let mut s = picker("https://example.com", None);
+        s.key(key::ESCAPE);
+        assert!(s.done());
+        let mut s = picker("https://example.com", None);
+        s.click_id("cancel");
+        assert!(s.done());
+        assert!(testenv::launched(0).is_empty());
+    }
+
+    #[test]
+    fn copy_link_and_settings() {
+        let _g = testenv::lock();
+        let mut s = picker("https://example.com/a", None);
+        s.click_id("copy");
+        assert!(s.page.copied.is_some());
+        s.key_with(0x43, Mods { ctrl: true, ..Mods::default() });
+        s.page.copied = Some(Instant::now() - std::time::Duration::from_secs(2));
+        assert!(s.tick());
+        assert!(!s.tick());
+        s.click_id("settings");
+        assert!(s.done() && s.page.settings);
+    }
+
+    #[test]
+    fn a_to_z_order_is_saved() {
+        let _g = testenv::lock();
+        let mut s = picker("https://example.com", None);
+        let r = s.rect("group").unwrap();
+        s.click(r.x + r.w * 0.8, r.y + r.h / 2.0);
+        assert_eq!(s.page.cfg.picker_group, "name");
+        assert_eq!(config::load().picker_group, "name");
+        let names: Vec<String> = s.page.order.iter().map(|&t| display_name(&s.page.targets[t]).to_lowercase()).collect();
+        let mut sorted = names.clone();
+        sorted.sort();
+        assert_eq!(names, sorted);
+        let p = s.problems();
+        assert!(p.is_empty(), "{p:?}");
+    }
+
+    #[test]
+    fn add_rule_saves_it_and_opens_the_link() {
+        let _g = testenv::lock();
+        let mut s = picker("https://www.github.com/acme/repo", Some("Slack"));
+        s.key(key::RIGHT);
+        s.click_id("add_rule");
+        let sh = s.page.sheet.as_ref().unwrap();
+        assert_eq!((sh.pattern.text.as_str(), sh.target), ("github.com", s.page.order[1]));
+        assert!(s.has("rule_add_open"));
+        s.save("picker-add-rule");
+        s.click_id("rule_add_open");
+        assert!(s.done());
+        let cfg = config::load();
+        assert_eq!(cfg.rules.len(), 1);
+        assert_eq!((cfg.rules[0].kind, cfg.rules[0].pattern.as_str(), cfg.rules[0].target.as_str()), (RuleKind::Domain, "github.com", "chrome:Profile 1"));
+        assert_eq!(testenv::launched(1).len(), 1);
+    }
+
+    #[test]
+    fn add_rule_suggestions_and_cancel() {
+        let _g = testenv::lock();
+        let mut s = picker("https://www.github.com/acme/repo?q=1#top", Some("/usr/bin/slack"));
+        for (kind, want) in [
+            (RuleKind::Domain, "github.com"),
+            (RuleKind::Contains, "github.com"),
+            (RuleKind::StartsWith, "github.com/acme/repo"),
+            (RuleKind::Wildcard, "github.com/*"),
+            (RuleKind::Regex, "^https?://([a-z0-9-]+\\.)*github\\.com/"),
+            (RuleKind::Source, "slack"),
+        ] {
+            assert_eq!(s.page.suggest(kind), want, "{kind:?}");
+        }
+        s.click_id("add_rule");
+        // Another kind: its suggestion; a pattern that does not match: Add only.
+        s.page.sheet.as_mut().unwrap().pattern = TextState::new("[");
+        s.page.sheet.as_mut().unwrap().kind = RuleKind::ALL.iter().position(|k| *k == RuleKind::Regex).unwrap();
+        s.frame();
+        s.page.sheet.as_mut().unwrap().pattern = TextState::new("gitlab.com");
+        s.page.sheet.as_mut().unwrap().kind = 0;
+        s.frame();
+        s.page.sheet.as_mut().unwrap().pattern = TextState::new("");
+        s.frame();
+        s.click_id("rule_cancel");
+        assert!(s.page.sheet.is_none() && !s.done());
+        s.click_id("add_rule");
+        s.key(key::ESCAPE);
+        assert!(s.page.sheet.is_none() && !s.done());
+        s.click_id("add_rule");
+        s.page.sheet.as_mut().unwrap().pattern = TextState::new("gitlab.com");
+        s.frame();
+        s.click_id("rule_add");
+        assert!(s.page.sheet.is_none() && !s.done());
+        assert_eq!(config::load().rules[0].pattern, "gitlab.com");
+        assert!(testenv::launched(0).is_empty());
+    }
+
+    #[test]
+    fn a_small_window_scrolls_and_keeps_the_selection_in_view() {
+        let _g = testenv::lock();
+        let c = Config { picker_size: "large".into(), ..Config::default() };
+        config::save(&c).unwrap();
+        let mut s = picker("https://example.com", None);
+        s.resize(420, 300);
+        assert!(s.page.cols() < 4);
+        s.key(key::END);
+        assert!(s.page.scroll > 0.0);
+        s.wheel(120 * 5, 200.0, 150.0);
+        assert_eq!(s.page.scroll, 0.0);
+        s.wheel(-120 * 5, 200.0, 150.0);
+        assert!(s.page.scroll > 0.0);
+    }
+
+    #[test]
+    fn no_browsers_and_a_browser_that_will_not_start() {
+        let _g = testenv::lock();
+        let c = Config {
+            hidden: vec!["chrome:Default".into(), "chrome:Profile 1".into(), "firefox:default-release".into(), "firefox:dev".into()],
+            picker_size: "small".into(),
+            custom_browsers: vec![config::CustomBrowser { name: "Broken".into(), path: "/nonexistent/browser".into(), args: "--x {url}".into() }],
+            ..Config::default()
+        };
+        config::save(&c).unwrap();
+        let mut s = picker("https://example.com", None);
+        assert_eq!(s.page.targets.len(), 1);
+        s.type_text("1");
+        assert!(!s.done());
+        assert!(s.page.error.as_deref().unwrap().contains("Broken"));
+        s.page.targets.clear();
+        s.page.layout();
+        s.frame();
+        assert!(s.page.order.is_empty());
+        s.key(key::RETURN);
+        assert!(!s.done());
+    }
+
+    #[test]
+    fn site_names() {
+        assert_eq!(site_of("www.a.com"), "a.com");
+        assert_eq!(site_of("a.com"), "a.com");
+        assert_eq!(tile_of("small").0, 96.0);
+        assert_eq!(min_size(&Config::default()).0, 420);
     }
 }

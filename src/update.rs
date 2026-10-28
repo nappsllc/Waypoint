@@ -69,6 +69,10 @@ pub enum Kind {
 
 impl Kind {
     pub fn now() -> Kind {
+        // (Tests never replace the test binary.)
+        if cfg!(test) {
+            return Kind::Manual;
+        }
         let Ok(exe) = std::env::current_exe() else { return Kind::Manual };
         #[cfg(windows)]
         {
@@ -190,6 +194,11 @@ pub fn parse_sums(text: &str) -> Vec<(String, [u8; 32])> {
 // --- Network (the OS's curl) -------------------------------------------------
 
 fn curl() -> Command {
+    // (Tests: the made-up home's curl, which serves local files.)
+    if cfg!(test) {
+        #[cfg(test)]
+        return Command::new(crate::testenv::root().join("bin/curl"));
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -310,7 +319,10 @@ pub enum Installed {
 
 /// Download, verify and put `rel` in place for this kind of install.
 pub fn install(rel: &Release) -> Result<Installed, String> {
-    let kind = Kind::now();
+    install_as(Kind::now(), rel)
+}
+
+fn install_as(kind: Kind, rel: &Release) -> Result<Installed, String> {
     if matches!(kind, Kind::Manual | Kind::Store) {
         open_release_page();
         return Ok(Installed::PageOpened);
@@ -455,6 +467,107 @@ pub fn open_release_page() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A release of version `v` whose Linux tarball holds `binary`, served
+    /// by the test curl; `sums` overrides the SHA256SUMS text.
+    #[cfg(target_os = "linux")]
+    fn serve_release(v: &str, binary: &[u8], sums: Option<&str>) -> Release {
+        let root = crate::testenv::root();
+        let stage = root.join(format!("stage-{v}"));
+        let _ = std::fs::remove_dir_all(&stage);
+        std::fs::create_dir_all(stage.join(format!("waypoint-{v}"))).unwrap();
+        std::fs::write(stage.join(format!("waypoint-{v}/waypoint")), binary).unwrap();
+        let name = format!("waypoint-{v}-linux-x86_64.tar.gz");
+        let tar = stage.join(&name);
+        let ok = Command::new(root.join("bin/tar")).arg("-czf").arg(&tar).arg("-C").arg(&stage).arg(format!("waypoint-{v}")).status().unwrap();
+        assert!(ok.success());
+        let bytes = std::fs::read(&tar).unwrap();
+        let hex: String = crate::sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+        let base = format!("{DOWNLOAD_PREFIX}v{v}/");
+        crate::testenv::serve(&format!("{base}{name}"), &bytes);
+        let sums = sums.map_or_else(|| format!("{hex}  {name}\n"), str::to_string);
+        crate::testenv::serve(&format!("{base}SHA256SUMS"), sums.as_bytes());
+        let feed = format!(
+            r#"{{"tag_name":"v{v}","assets":[{{"name":"SHA256SUMS","browser_download_url":"{base}SHA256SUMS"}},{{"name":"{name}","browser_download_url":"{base}{name}"}}]}}"#
+        );
+        crate::testenv::serve(LATEST_API, feed.as_bytes());
+        parse_latest(&feed).unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_linux_update_is_checked_and_put_in_place() {
+        let _g = crate::testenv::lock();
+        let rel = serve_release("98.0.0", b"new waypoint", None);
+        // The check finds it and remembers it.
+        assert_eq!(check().unwrap().unwrap().version, "98.0.0");
+        assert_eq!(known_newer().as_deref(), Some("98.0.0"));
+        assert!(!checking());
+        // Installed over a copy in a folder of the user's.
+        let exe = crate::testenv::root().join("apps/waypoint");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"old").unwrap();
+        match install_as(Kind::LinuxFile(exe.clone()), &rel).unwrap() {
+            Installed::Restart(p) => assert_eq!(p, exe),
+            Installed::PageOpened => panic!("installed in place"),
+        }
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new waypoint");
+        // A package install opens the release page instead.
+        assert!(matches!(install_as(Kind::Manual, &rel).unwrap(), Installed::PageOpened));
+        assert!(matches!(install(&rel).unwrap(), Installed::PageOpened));
+        assert!(crate::testenv::launched(1).iter().any(|l| l.starts_with("xdg-open https://github.com/")));
+        assert!(matches!(apply(&Kind::Store, &exe, &exe).unwrap(), Installed::PageOpened));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_bad_update_changes_nothing() {
+        let _g = crate::testenv::lock();
+        let exe = crate::testenv::root().join("apps2/waypoint");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"old").unwrap();
+        // Wrong checksum.
+        let name = "waypoint-97.0.0-linux-x86_64.tar.gz";
+        let rel = serve_release("97.0.0", b"evil", Some(&format!("{}  {name}\n", "00".repeat(32))));
+        let e = install_as(Kind::LinuxFile(exe.clone()), &rel).err().unwrap();
+        assert!(e.contains("checksum"), "{e}");
+        // Not listed in SHA256SUMS.
+        let rel = serve_release("97.0.1", b"x", Some(""));
+        assert!(install_as(Kind::LinuxFile(exe.clone()), &rel).err().unwrap().contains("does not list"));
+        // No SHA256SUMS, no asset for this system, a tarball without the binary.
+        let mut no_sums = rel.clone();
+        no_sums.assets.retain(|a| a.name != SUMS);
+        assert!(install_as(Kind::LinuxFile(exe.clone()), &no_sums).err().unwrap().contains("SHA256SUMS"));
+        assert!(install_as(Kind::WinPortable(exe.clone()), &rel).err().unwrap().contains("no download"));
+        let dir = crate::testenv::root().join("emptydir");
+        std::fs::create_dir_all(&dir).unwrap();
+        let junk = dir.join("junk.tar.gz");
+        std::fs::write(&junk, b"not a tarball").unwrap();
+        assert!(apply(&Kind::LinuxFile(exe.clone()), &junk, &dir).is_err());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        // Unsafe addresses are refused before curl runs.
+        assert!(download("https://example.com/x", &dir.join("x")).is_err());
+        // The feed is down; a 404 means nothing is published.
+        let _ = std::fs::remove_file(crate::testenv::root().join("www/api.github.com/repos/nappsllc/waypoint/releases/latest"));
+        assert_eq!(latest().unwrap(), None);
+        std::fs::create_dir_all(crate::testenv::root().join("www/api.github.com/repos/nappsllc/waypoint/releases/latest")).unwrap();
+        assert!(check().is_err());
+        std::fs::remove_dir_all(crate::testenv::root().join("www/api.github.com/repos/nappsllc/waypoint/releases/latest")).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_daily_check_waits_a_day_and_the_store_never_checks() {
+        let _g = crate::testenv::lock();
+        let mut st = crate::config::load_state();
+        st.update_checked = crate::config::now();
+        crate::config::save_state(&st).unwrap();
+        check_if_due();
+        assert!(!checking());
+        assert!(!Kind::Store.checks() && Kind::Manual.checks());
+        assert_eq!(aside(Path::new("/a/w.exe")), PathBuf::from("/a/w.exe.old"));
+        clean_up();
+    }
 
     const FEED: &str = r#"{"tag_name":"v0.3.1","draft":false,"prerelease":false,"assets":[
         {"name":"SHA256SUMS","browser_download_url":"https://github.com/nappsllc/waypoint/releases/download/v0.3.1/SHA256SUMS"},

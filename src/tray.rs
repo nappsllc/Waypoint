@@ -264,12 +264,12 @@ pub mod autostart {
     }
 
     #[cfg(target_os = "macos")]
-    fn file() -> Option<PathBuf> {
+    pub(crate) fn file() -> Option<PathBuf> {
         Some(crate::dirs::home_dir()?.join("Library/LaunchAgents/com.powernapps.waypoint.tray.plist"))
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
-    fn file() -> Option<PathBuf> {
+    pub(crate) fn file() -> Option<PathBuf> {
         Some(crate::dirs::config_dir()?.join("autostart/waypoint-tray.desktop"))
     }
 

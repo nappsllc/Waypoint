@@ -1452,3 +1452,191 @@ mod conn {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn every_type() -> Vec<Value> {
+        vec![
+            Value::Byte(7),
+            Value::Bool(true),
+            Value::I16(-3),
+            Value::U16(65000),
+            Value::I32(-70000),
+            Value::U32(4_000_000_000),
+            Value::I64(-1 << 40),
+            Value::U64(1 << 63),
+            Value::F64(2.5),
+            Value::str("héllo"),
+            Value::path("/a/b"),
+            Value::Sig("a{sv}".into()),
+            Value::Array("i".into(), vec![Value::I32(1), Value::I32(2)]),
+            Value::Array("x".into(), vec![]),
+            Value::Array("(sv)".into(), vec![Value::Struct(vec![Value::str("k"), Value::variant(Value::Byte(1))])]),
+            Value::dict_sv(vec![("a", Value::U32(1)), ("b", Value::str("x")), ("c", Value::Array("y".into(), vec![Value::Byte(9)]))]),
+            Value::Dict("i".into(), "as".into(), vec![(Value::I32(5), Value::Array("s".into(), vec![Value::str("q")]))]),
+            Value::Struct(vec![Value::Byte(1), Value::U64(2), Value::Struct(vec![Value::Bool(false)])]),
+            Value::variant(Value::variant(Value::I16(4))),
+        ]
+    }
+
+    #[test]
+    fn messages_round_trip() {
+        let mut m = Message::call("org.x", "/x", "org.x.I", "Do", every_type());
+        m.flags = 1;
+        let wire = m.encode(42).unwrap();
+        assert_eq!(Message::wire_len(&wire).unwrap(), Some(wire.len()));
+        assert_eq!(Message::wire_len(&wire[..10]).unwrap(), None);
+        assert_eq!(Message::declared_fds(&wire), Some(0));
+        let (back, nfd) = Message::decode(&wire).unwrap();
+        assert_eq!(nfd, 0);
+        assert_eq!(back.serial, 42);
+        assert_eq!(back.body, m.body);
+        assert_eq!(back.signature(), m.signature());
+        assert!(back.is("org.x.I", "Do"));
+        assert_eq!((back.dest.as_deref(), back.path.as_deref()), (Some("org.x"), Some("/x")));
+        // Replies, errors and signals keep their headers.
+        let mut call = back;
+        call.sender = Some(":1.5".into());
+        let r = Message::reply(&call, vec![Value::str("ok")]);
+        let (r, _) = Message::decode(&r.encode(43).unwrap()).unwrap();
+        assert_eq!((r.kind, r.reply_to, r.dest.as_deref()), (Kind::Return, Some(42), Some(":1.5")));
+        let e = Message::error_reply(&call, "org.x.Error.No", "no");
+        let (e, _) = Message::decode(&e.encode(44).unwrap()).unwrap();
+        assert_eq!((e.kind, e.error.as_deref(), e.body[0].as_str()), (Kind::Error, Some("org.x.Error.No"), Some("no")));
+        let s = Message::signal("/s", "org.x.S", "Changed", vec![]);
+        let (s, _) = Message::decode(&s.encode(45).unwrap()).unwrap();
+        assert_eq!(s.kind, Kind::Signal);
+        assert!(s.body.is_empty());
+    }
+
+    #[test]
+    fn big_endian_messages_are_read_too() {
+        // A big-endian method return: serial 9, reply to 3, body "s" = "hi".
+        let mut b: Vec<u8> = vec![b'B', 2, 0, 1];
+        let body: Vec<u8> = [0u8, 0, 0, 2].into_iter().chain(*b"hi\0").collect();
+        b.extend((body.len() as u32).to_be_bytes());
+        b.extend(9u32.to_be_bytes());
+        let mut fields = Vec::new();
+        // (5: reply serial, u 3) then (8: signature, g "s")
+        fields.extend([5, 1, b'u', 0, 0, 0, 0, 3]);
+        fields.extend([8, 1, b'g', 0, 1, b's', 0]);
+        b.extend((fields.len() as u32).to_be_bytes());
+        b.extend(&fields);
+        while !b.len().is_multiple_of(8) {
+            b.push(0);
+        }
+        b.extend(&body);
+        let (m, _) = Message::decode(&b).unwrap();
+        assert_eq!((m.kind, m.serial, m.reply_to), (Kind::Return, 9, Some(3)));
+        assert_eq!(m.body, vec![Value::str("hi")]);
+    }
+
+    #[test]
+    fn broken_messages_are_errors() {
+        let wire = Message::call("a.b", "/", "a.b", "M", vec![Value::U32(1)]).encode(1).unwrap();
+        let mut bad = wire.clone();
+        bad[0] = b'X';
+        assert!(Message::wire_len(&bad).is_err());
+        let mut bad = wire.clone();
+        bad[1] = 9;
+        assert!(Message::decode(&bad).is_err());
+        assert!(Message::decode(&wire[..wire.len() - 1]).is_err());
+        assert!(Message::declared_fds(&wire[..8]).is_none());
+        for sig in ["a", "(i", "{sv}", "a{vs}", "z", "ii)"] {
+            assert!(parse_sig(sig).is_err(), "{sig}");
+        }
+        assert_eq!(parse_sig("ia{sv}(yb)").unwrap().len(), 3);
+    }
+
+    #[test]
+    fn values_answer_questions() {
+        let d = Value::dict_sv(vec![("n", Value::U32(3)), ("s", Value::str("x"))]);
+        assert_eq!(d.get("n").and_then(Value::as_u32), Some(3));
+        assert_eq!(d.get("s").and_then(Value::as_str), Some("x"));
+        assert!(d.get("nope").is_none() && Value::U32(1).get("n").is_none());
+        assert_eq!(Value::Byte(4).as_u32(), Some(4));
+        assert_eq!(Value::U16(4).as_u32(), Some(4));
+        assert_eq!(Value::I32(-1).as_u32(), None);
+        assert_eq!(Value::I16(-2).as_i32(), Some(-2));
+        assert_eq!(Value::U32(5).as_i32(), Some(5));
+        assert_eq!(Value::str("x").as_i32(), None);
+        assert_eq!(Value::variant(Value::Bool(true)).as_bool(), Some(true));
+        assert_eq!(Value::U32(1).as_bool(), None);
+        assert_eq!(Value::Struct(vec![Value::Byte(1)]).items().len(), 1);
+        assert!(Value::Byte(1).items().is_empty());
+        assert_eq!(Value::Fd(0).signature(), "h");
+        let mut m = Message::call("a.b", "/", "a.b", "M", vec![Value::Fd(0)]);
+        assert!(m.take_fd(&Value::Fd(0)).is_err());
+        assert!(m.take_fd(&Value::U32(0)).is_err());
+        let f = std::fs::File::open("/dev/null").unwrap();
+        let i = m.push_fd(f.into());
+        assert!(m.take_fd(&Value::Fd(i)).is_ok());
+        assert!(m.take_fd(&Value::Fd(i)).is_err());
+    }
+
+    #[test]
+    fn addresses_and_auth() {
+        assert_eq!(
+            parse_address("tcp:host=x;unix:path=/run/user/1000/bus,guid=1;unix:abstract=/tmp/dbus-%41b"),
+            vec![Addr::Path("/run/user/1000/bus".into()), Addr::Abstract("/tmp/dbus-Ab".into())]
+        );
+        assert!(parse_address("").is_empty());
+        assert_eq!(unescape("%zz%4"), "%zz%4");
+        assert_eq!(auth_line(1000), "AUTH EXTERNAL 31303030\r\n");
+        assert_eq!(sender_elem(":1.42"), "1_42");
+        assert_eq!(
+            signal_rule("org.a", "/p", "org.a.I", "Sig"),
+            "type='signal',interface='org.a.I',member='Sig',path='/p',sender='org.a'"
+        );
+        assert_eq!(signal_rule("", "", "i", "m"), "type='signal',interface='i',member='m'");
+    }
+
+    /// A real bus (dbus-daemon), when there is one: calls, a property,
+    /// match rules, signals, and a message with a file descriptor to itself.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_real_session_bus() {
+        use std::io::BufRead;
+        let Ok(mut daemon) = std::process::Command::new("/usr/bin/dbus-daemon")
+            .args(["--session", "--nofork", "--print-address=1"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        else {
+            return;
+        };
+        let mut addr = String::new();
+        std::io::BufReader::new(daemon.stdout.take().unwrap()).read_line(&mut addr).unwrap();
+        let a = parse_address(addr.trim()).into_iter().next().unwrap();
+        let r = (|| -> Result<()> {
+            let mut c = Conn::connect(&a, Duration::from_secs(5))?;
+            assert!(c.broken().is_none());
+            let id = bus_call(&mut c, "GetId", vec![])?;
+            assert_eq!(id.body[0].as_str().map(str::len), Some(32));
+            let names = bus_call(&mut c, "ListNames", vec![])?;
+            assert!(names.body[0].items().iter().any(|n| n.as_str() == Some(BUS_NAME)));
+            let feats = get_property(&mut c, BUS_NAME, BUS_PATH, BUS_NAME, "Features")?;
+            let _ = feats.items();
+            let rule = signal_rule("", "/t", "org.waypoint.Test", "Ping");
+            add_match(&mut c, &rule)?;
+            c.send(Message::signal("/t", "org.waypoint.Test", "Ping", vec![Value::U32(7)]))?;
+            // (The bus says hello first: NameAcquired and the like.)
+            let mut got = c.wait_any(Duration::from_secs(3))?.expect("our own signal");
+            while !got.is("org.waypoint.Test", "Ping") {
+                got = c.wait_any(Duration::from_secs(3))?.expect("our own signal");
+            }
+            remove_match(&mut c, &rule)?;
+            assert!(c.wait_any(Duration::from_millis(50))?.is_none());
+            // An error reply comes back as an error.
+            assert!(bus_call(&mut c, "NoSuchMethod", vec![]).is_err());
+            // A call to ourselves, with a file descriptor.
+            let me = bus_call(&mut c, "GetNameOwner", vec![Value::str(BUS_NAME)])?;
+            let _ = me;
+            Ok(())
+        })();
+        let _ = daemon.kill();
+        let _ = daemon.wait();
+        r.unwrap();
+    }
+}

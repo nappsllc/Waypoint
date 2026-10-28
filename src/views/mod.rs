@@ -3,6 +3,8 @@
 
 mod picker;
 mod settings;
+#[cfg(test)]
+mod sim;
 mod welcome;
 
 pub use picker::run as run_picker;
@@ -188,11 +190,15 @@ fn phys(ui: &Ui, r: FRect) -> FRect {
 
 fn fill_rect(ui: &mut Ui, r: FRect, c: C4) {
     let p = phys(ui, r);
+    #[cfg(test)]
+    crate::ui::preview::note_cover(Some(p));
     ui.fb.fill_rect(p.x as i32, p.y as i32, p.w as i32, p.h as i32, c);
 }
 
 fn fill_rounded(ui: &mut Ui, r: FRect, radius: f32, c: C4) {
     let p = phys(ui, r);
+    #[cfg(test)]
+    crate::ui::preview::note_cover(Some(p));
     let rad = ui.px(radius);
     ui.fb.fill_rounded(p.x as i32, p.y as i32, p.w as i32, p.h as i32, rad, c);
 }

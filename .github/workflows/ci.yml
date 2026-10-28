@@ -23,12 +23,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - name: Install X11 headers and validators
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxrandr-dev libxext-dev desktop-file-utils
+      # xvfb, xdotool and dbus: the end-to-end tests drive real windows
+      # and the tray on a virtual display and a private session bus.
+      - name: Install X11 headers, validators and the test display
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxrandr-dev libxext-dev desktop-file-utils xvfb xdotool dbus fonts-dejavu-core
       - name: Validate the desktop entry
         run: desktop-file-validate packaging/linux/waypoint.desktop
       - name: Test
-        run: cargo test
+        run: xvfb-run -a cargo test
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
       - name: Build

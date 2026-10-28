@@ -22,6 +22,8 @@ mod tray_macos;
 #[cfg(windows)]
 mod tray_win;
 mod update;
+#[cfg(test)]
+mod testenv;
 mod views;
 #[cfg(windows)]
 mod win32;
@@ -39,8 +41,6 @@ mod sni;
 mod i18n;
 #[allow(dead_code, unused_imports)]
 mod objects;
-#[allow(dead_code, unused_imports)]
-mod anim;
 #[cfg(not(windows))]
 #[allow(dead_code, unused_imports)]
 mod capture;
@@ -64,8 +64,6 @@ mod pixbuf;
 mod pngfile;
 #[allow(dead_code, unused_imports)]
 mod raster;
-#[allow(dead_code, unused_imports)]
-mod scale;
 #[allow(dead_code, unused_imports)]
 mod sort;
 #[allow(dead_code, unused_imports)]

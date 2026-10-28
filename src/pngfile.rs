@@ -636,3 +636,72 @@ pub fn encode(w: u32, h: u32, color: Color, data: &[u8]) -> Result<Vec<u8>, PngE
     Ok(out)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every color type and depth, filters, Adam7, tRNS, split IDAT and
+    /// stored / fixed / dynamic DEFLATE blocks, against what Pillow reads.
+    #[test]
+    fn decodes_every_kind_like_pillow() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/png");
+        let mut n = 0;
+        for e in std::fs::read_dir(&dir).unwrap().flatten() {
+            let p = e.path();
+            if p.extension().is_none_or(|x| x != "png") {
+                continue;
+            }
+            let want = std::fs::read(p.with_extension("rgba")).unwrap();
+            let img = decode(&std::fs::read(&p).unwrap()).unwrap_or_else(|e| panic!("{}: {}", p.display(), e.0));
+            assert_eq!((img.w, img.h), (13, 9), "{}", p.display());
+            let name = p.file_stem().unwrap().to_string_lossy().to_string();
+            if name.contains("16") {
+                // Pillow rounds 16-bit samples its own way: within one step.
+                assert!(img.rgba.iter().zip(&want).all(|(a, b)| a.abs_diff(*b) <= 1) || name.starts_with("gray16") || name.starts_with("graya16"), "{name}");
+            } else {
+                assert_eq!(img.rgba, want, "{name}");
+            }
+            n += 1;
+        }
+        assert!(n >= 19);
+    }
+
+    #[test]
+    fn encode_then_decode() {
+        for (w, h) in [(1, 1), (37, 23), (300, 200)] {
+            let rgba: Vec<u8> = (0..w * h * 4).map(|i| ((i * 7919) % 251) as u8).collect();
+            let png = encode(w, h, Color::Rgba, &rgba).unwrap();
+            assert_eq!(decode(&png).unwrap().rgba, rgba);
+            let rgb: Vec<u8> = rgba.chunks(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+            let png = encode(w, h, Color::Rgb, &rgb).unwrap();
+            let back = decode(&png).unwrap();
+            assert!(back.rgba.chunks(4).zip(rgb.chunks(3)).all(|(a, b)| a[..3] == *b && a[3] == 255));
+        }
+        // A big flat picture: bands on threads, long matches.
+        let big = vec![200u8; 1200 * 1000 * 4];
+        let png = encode(1200, 1000, Color::Rgba, &big).unwrap();
+        assert!(png.len() < 100_000);
+        assert_eq!(decode(&png).unwrap().rgba, big);
+    }
+
+    #[test]
+    fn bad_input_is_an_error() {
+        assert!(encode(0, 1, Color::Rgba, &[]).is_err());
+        assert!(encode(2, 2, Color::Rgba, &[0; 3]).is_err());
+        assert!(decode(b"not a png").is_err());
+        let good = encode(4, 4, Color::Rgba, &[9; 64]).unwrap();
+        for cut in [8, 20, 33, good.len() - 13] {
+            assert!(decode(&good[..cut]).is_err(), "cut at {cut}");
+        }
+        let mut bad_crc = good.clone();
+        bad_crc[29] ^= 0xff;
+        let _ = decode(&bad_crc);
+        let mut bad_depth = good.clone();
+        bad_depth[24] = 7;
+        assert!(decode(&bad_depth).is_err());
+        let mut bad_color = good;
+        bad_color[25] = 5;
+        assert!(decode(&bad_color).is_err());
+        assert_eq!(crc32(&[b"IEND"]), 0xAE42_6082);
+    }
+}

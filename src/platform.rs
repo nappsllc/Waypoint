@@ -221,6 +221,11 @@ fn open_path(p: &Path) {
 
 /// Starts another copy of ourselves (picker or settings window).
 pub fn spawn_self(args: &[&str]) {
+    if cfg!(test) {
+        #[cfg(test)]
+        crate::testenv::spawned(args);
+        return;
+    }
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::process::Command::new(exe).args(args).spawn();
     }

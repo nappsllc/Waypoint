@@ -307,23 +307,127 @@ impl Welcome {
     }
 }
 
+impl Welcome {
+    fn new() -> Welcome {
+        let cfg = config::load();
+        let targets = crate::browsers::detect(&cfg);
+        Welcome {
+            th: crate::theme::resolve(&cfg),
+            cfg,
+            targets,
+            step: 0,
+            pics: Pics::default(),
+            is_default: crate::platform::is_default(),
+            checked: Instant::now(),
+            status: None,
+            scroll: 0.0,
+            content_h: 0.0,
+            end: None,
+        }
+    }
+}
+
 /// Show the welcome; true when it was finished (open Settings next).
 pub fn run() -> bool {
-    let cfg = config::load();
-    let targets = crate::browsers::detect(&cfg);
-    let mut p = Welcome {
-        th: crate::theme::resolve(&cfg),
-        cfg,
-        targets,
-        step: 0,
-        pics: Pics::default(),
-        is_default: crate::platform::is_default(),
-        checked: Instant::now(),
-        status: None,
-        scroll: 0.0,
-        content_h: 0.0,
-        end: None,
-    };
+    let mut p = Welcome::new();
     run_page(&mut p, "Welcome to Waypoint", W, H, false, None);
     p.end == Some(true)
+}
+
+// (The made-up home has Linux browsers.)
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::super::sim::Sim;
+    use super::*;
+    use crate::testenv;
+    use crate::wind::key;
+
+    fn welcome() -> Sim<Welcome> {
+        Sim::new(Welcome::new(), W, H, 1.0)
+    }
+
+    fn clean(s: &Sim<Welcome>) {
+        let p = s.problems();
+        assert!(p.is_empty(), "{p:?}");
+    }
+
+    fn seg(s: &mut Sim<Welcome>, id: &str, n: usize, of: usize) {
+        let r = s.rect(id).unwrap();
+        s.click(r.x + r.w * (n as f32 + 0.5) / of as f32, r.y + r.h / 2.0);
+    }
+
+    #[test]
+    fn three_steps_then_settings() {
+        let _g = testenv::lock();
+        let mut s = welcome();
+        clean(&s);
+        s.save("welcome-1");
+        // Step 1: make Waypoint the default browser.
+        s.click_id("make_default");
+        assert!(s.page.is_default);
+        assert!(!s.page.status.as_ref().unwrap().1);
+        s.frame();
+        clean(&s);
+        s.click_id("next");
+        assert_eq!(s.page.step, 1);
+        clean(&s);
+        s.save("welcome-2");
+        // Step 2: Work off; the list scrolls in a short window.
+        let r = s.rect("wel_show1").unwrap();
+        s.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
+        assert!(s.page.targets[1].hidden);
+        s.resize(W, 330);
+        s.wheel(-240, 300.0, 250.0);
+        assert!(s.page.scroll > 0.0);
+        s.resize(W, H);
+        s.click_id("back");
+        assert_eq!(s.page.step, 0);
+        s.click_id("next");
+        s.click_id("next");
+        assert_eq!(s.page.step, 2);
+        // Step 3: the picker's look.
+        seg(&mut s, "w_size", 0, 3);
+        seg(&mut s, "w_order", 1, 2);
+        clean(&s);
+        s.save("welcome-3");
+        seg(&mut s, "w_size", 2, 3);
+        s.click_id("next");
+        assert!(s.done());
+        assert_eq!(s.page.end, Some(true));
+        let c = config::load();
+        assert_eq!((c.picker_size.as_str(), c.picker_group.as_str()), ("large", "name"));
+        assert_eq!(c.hidden, vec![s.page.targets[1].id.clone()]);
+        assert!(config::load_state().welcomed);
+    }
+
+    #[test]
+    fn skip_or_esc_ends_it_without_settings() {
+        let _g = testenv::lock();
+        let mut s = welcome();
+        s.click_id("skip");
+        assert_eq!(s.page.end, Some(false));
+        assert!(config::load_state().welcomed);
+        let mut s = welcome();
+        s.key(key::ESCAPE);
+        assert_eq!(s.page.end, Some(false));
+    }
+
+    #[test]
+    fn the_default_is_checked_again_and_no_browsers_says_so() {
+        let _g = testenv::lock();
+        let mut s = welcome();
+        crate::platform::register().unwrap();
+        s.page.checked = Instant::now() - Duration::from_secs(3);
+        assert!(s.tick());
+        assert!(s.page.is_default);
+        s.page.checked = Instant::now() - Duration::from_secs(3);
+        assert!(!s.tick());
+        s.page.targets.clear();
+        s.page.step = 1;
+        s.frame();
+        clean(&s);
+        s.page.step = 2;
+        s.frame();
+        assert!(Welcome::how_text().contains("xdg-settings") || !cfg!(target_os = "linux"));
+    }
 }

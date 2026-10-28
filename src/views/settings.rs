@@ -45,7 +45,7 @@ const MORE_APPS: &str = "https://powernapps.net/r/waypoint";
 const BLURB: &str = "A fast, tiny link router. Every link opens in the right browser and profile, by your rules or a quick pick. Runs on Windows, macOS and Linux, and never asks you to sign in.";
 
 /// Where an update stands (shared with its worker thread).
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Upd {
     Idle,
     Checking,
@@ -1088,3 +1088,379 @@ fn mins(secs: u64) -> String {
     if secs >= 60 { format!("{} min", secs.div_ceil(60)) } else { format!("{secs} s") }
 }
 
+
+// (The made-up home has Linux browsers.)
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::super::sim::Sim;
+    use super::*;
+    use crate::testenv;
+    use crate::wind::key;
+
+    fn settings() -> Sim<Settings> {
+        Sim::new(Settings::new(), W, H, 1.0)
+    }
+
+    /// Scroll the body until control `id` is in view.
+    fn reveal(s: &mut Sim<Settings>, id: &str) {
+        for _ in 0..40 {
+            let r = s.rect(id).unwrap_or_else(|| panic!("no {id}"));
+            if r.y >= HDR_H && r.y1() <= H as f32 - FOOT_H {
+                return;
+            }
+            let d = if r.y < HDR_H { 120 } else { -120 };
+            s.wheel(d, 500.0, 300.0);
+        }
+        panic!("{id} stays out of view");
+    }
+
+    fn click(s: &mut Sim<Settings>, id: &str) {
+        reveal(s, id);
+        s.click_id(id);
+    }
+
+    /// Pick item `n` of dropdown `id` with the keyboard.
+    fn choose(s: &mut Sim<Settings>, id: &str, n: usize) {
+        click(s, id);
+        s.key(key::HOME);
+        for _ in 0..n {
+            s.key(key::DOWN);
+        }
+        s.key(key::RETURN);
+    }
+
+    /// Click segment `n` of `of` in segmented control `id`.
+    fn seg(s: &mut Sim<Settings>, id: &str, n: usize, of: usize) {
+        reveal(s, id);
+        let r = s.rect(id).unwrap();
+        s.click(r.x + r.w * (n as f32 + 0.5) / of as f32, r.y + r.h / 2.0);
+    }
+
+    /// The rail item `i` (0: General; 1..: profiles).
+    fn rail(s: &mut Sim<Settings>, i: usize) {
+        let y = if i == 0 { 12.0 } else { 12.0 + RAIL_PITCH + 26.0 + RAIL_PITCH * (i - 1) as f32 };
+        s.click(100.0, y + RAIL_ITEM / 2.0);
+    }
+
+    fn about(s: &mut Sim<Settings>) {
+        s.click(100.0, H as f32 - 12.0 - RAIL_ITEM / 2.0);
+    }
+
+    /// Wait for the update thread, then draw what it found.
+    fn settle_update(s: &mut Sim<Settings>) {
+        for _ in 0..200 {
+            if !matches!(s.page.upd(), Upd::Checking | Upd::Installing(_)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        s.tick();
+    }
+
+    /// Save now (as the timer would).
+    fn save_now(s: &mut Sim<Settings>) -> Config {
+        s.page.changed = Some(Instant::now() - Duration::from_secs(1));
+        s.tick();
+        config::load()
+    }
+
+    #[test]
+    fn general_draws_cleanly_and_saves_its_choices() {
+        let _g = testenv::lock();
+        let mut s = settings();
+        let p = s.problems();
+        assert!(p.is_empty(), "{p:?}");
+        s.save("settings-general");
+        choose(&mut s, "fallback", 2);
+        seg(&mut s, "picker_size", 2, 3);
+        seg(&mut s, "picker_group", 1, 2);
+        click(&mut s, "unwrap");
+        click(&mut s, "auto_update");
+        seg(&mut s, "theme", 2, 3);
+        assert!(s.page.th.dark);
+        click(&mut s, "accent_default");
+        let c = save_now(&mut s);
+        assert_eq!(c.default_target.as_deref(), Some("chrome:Profile 1"));
+        assert_eq!((c.picker_size.as_str(), c.picker_group.as_str(), c.theme.as_str()), ("large", "name", "dark"));
+        assert!(!c.unwrap_links && !c.auto_update);
+        let p = s.problems();
+        assert!(p.is_empty(), "{p:?}");
+        s.save("settings-general-dark");
+        // Back to the picker: an accent, light, and no fallback.
+        let sw = crate::theme::ACCENTS.first().map(|a| format!("accent_{}", a.0.to_lowercase())).unwrap();
+        click(&mut s, &sw);
+        seg(&mut s, "theme", 1, 3);
+        choose(&mut s, "fallback", 0);
+        let c = save_now(&mut s);
+        assert!(!c.accent.is_empty() && c.theme == "light" && c.default_target.is_none());
+    }
+
+    #[test]
+    fn make_default_uses_the_desktop_tools() {
+        let _g = testenv::lock();
+        let mut s = settings();
+        assert!(!s.page.is_default);
+        click(&mut s, "make_default");
+        assert!(s.page.is_default);
+        assert!(s.page.status.as_ref().unwrap().0.contains("default browser"));
+        assert_eq!(config::load_state().previous_default.as_deref(), Some("firefox.desktop"));
+        // It drops back when another browser takes over (checked every 2 s).
+        crate::platform::unregister().unwrap();
+        s.page.checked_default = Instant::now() - Duration::from_secs(3);
+        assert!(s.tick());
+        assert!(!s.page.is_default);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn keep_in_tray_adds_and_removes_the_login_item() {
+        let _g = testenv::lock();
+        let mut s = settings();
+        click(&mut s, "keep_in_tray");
+        save_now(&mut s);
+        assert_eq!(testenv::launched(1), vec!["waypoint --tray"]);
+        let item = crate::tray::autostart::file().unwrap();
+        assert!(item.is_file());
+        click(&mut s, "keep_in_tray");
+        save_now(&mut s);
+        assert!(!item.exists());
+    }
+
+    #[test]
+    fn try_a_link() {
+        let _g = testenv::lock();
+        let mut c = Config::default();
+        c.rules.push(Rule::new(RuleKind::Domain, "github.com".into(), "firefox:dev".into()));
+        config::save(&c).unwrap();
+        let mut s = settings();
+        click(&mut s, "try_url");
+        s.key(key::END);
+        s.type_text("github.com/x");
+        click(&mut s, "try_check");
+        assert!(s.page.status.as_ref().unwrap().0.starts_with("Opens in dev"), "{:?}", s.page.status);
+        s.page.try_url = TextState::new("https://example.com");
+        click(&mut s, "try_check");
+        assert!(s.page.status.as_ref().unwrap().0.starts_with("Shows the picker"));
+        s.page.try_url = TextState::new("not a link");
+        click(&mut s, "try_check");
+        assert_eq!(s.page.status.as_ref().unwrap(), &("That is not a web link".to_string(), true, s.page.status.as_ref().unwrap().2));
+        s.page.try_url = TextState::new("https://github.com/y");
+        click(&mut s, "try_open");
+        assert_eq!(testenv::launched(1), vec!["firefox -P dev https://github.com/y"]);
+        s.page.try_url = TextState::new("https://example.com/z");
+        click(&mut s, "try_open");
+        assert_eq!(testenv::launched(2)[1], "waypoint --pick https://example.com/z");
+        // The line in the footer goes after a while.
+        s.page.status.as_mut().unwrap().2 = Instant::now() - Duration::from_secs(7);
+        assert!(s.tick());
+        assert!(s.page.status.is_none());
+    }
+
+    #[test]
+    fn other_browsers_are_added_edited_and_removed() {
+        let _g = testenv::lock();
+        let mut s = settings();
+        let before = s.page.targets.len();
+        click(&mut s, "cb_add");
+        assert!(s.focus.is_focused("cb_path0"));
+        s.type_text("/opt/mybrowser/run");
+        click(&mut s, "cb_args0");
+        s.type_text("--new {url}");
+        let c = save_now(&mut s);
+        assert_eq!(c.custom_browsers[0].path, "/opt/mybrowser/run");
+        assert_eq!(c.custom_browsers[0].args, "--new {url}");
+        assert_eq!(s.page.targets.len(), before + 1);
+        assert!(s.page.targets.iter().any(|t| t.id == "custom:My browser"));
+        click(&mut s, "cb_del0");
+        let c = save_now(&mut s);
+        assert!(c.custom_browsers.is_empty());
+        assert_eq!(s.page.targets.len(), before);
+    }
+
+    #[test]
+    fn a_profile_page_and_its_rules() {
+        let _g = testenv::lock();
+        let mut s = settings();
+        rail(&mut s, 2);
+        assert_eq!(s.page.current().unwrap().id, "chrome:Profile 1");
+        let p = s.problems();
+        assert!(p.is_empty(), "{p:?}");
+        // Hide it, make it the fallback.
+        click(&mut s, "shown");
+        click(&mut s, "fallback");
+        let c = save_now(&mut s);
+        assert_eq!(c.hidden, vec!["chrome:Profile 1"]);
+        assert_eq!(c.default_target.as_deref(), Some("chrome:Profile 1"));
+        click(&mut s, "shown");
+        click(&mut s, "fallback");
+        // A rule: URL contains, routing all links for 5 minutes.
+        click(&mut s, "rule_add");
+        assert!(s.focus.is_focused("rule0"));
+        s.type_text("app.kiro.dev/signin");
+        choose(&mut s, "rule_kind0", 1);
+        click(&mut s, "rule_all0");
+        choose(&mut s, "rule_min0", 2);
+        click(&mut s, "rule_on0");
+        let c = save_now(&mut s);
+        assert!(c.hidden.is_empty() && c.default_target.is_none());
+        let r = &c.rules[0];
+        assert_eq!((r.kind, r.pattern.as_str(), r.target.as_str()), (RuleKind::ALL[1], "app.kiro.dev/signin", "chrome:Profile 1"));
+        assert!(r.route_all && !r.enabled);
+        assert_eq!(r.minutes, 5);
+        s.save("settings-profile");
+        // A bad regular expression says so.
+        choose(&mut s, "rule_kind0", RuleKind::ALL.iter().position(|k| *k == RuleKind::Regex).unwrap());
+        s.page.cfg.rules[0].pattern = "(".into();
+        s.frame();
+        // Gone again.
+        click(&mut s, "rule_del0");
+        assert!(save_now(&mut s).rules.is_empty());
+        // Another profile; the header opens the browser.
+        rail(&mut s, 4);
+        assert_eq!(s.page.current().unwrap().id, "firefox:dev");
+        s.click_id("open_profile");
+        assert_eq!(testenv::launched(1), vec!["firefox -P dev about:blank"]);
+        rail(&mut s, 0);
+        assert!(s.page.current().is_none());
+    }
+
+    #[test]
+    fn a_routing_rule_shows_the_time_left_and_stops() {
+        let _g = testenv::lock();
+        let mut c = Config::default();
+        let mut r = Rule::new(RuleKind::Source, "kiro".into(), "chrome:Default".into());
+        r.route_all = true;
+        let key = r.key();
+        c.rules.push(r);
+        config::save(&c).unwrap();
+        config::remember_last("chrome:Default", Some("kiro"), 90, Some(key));
+        let mut s = settings();
+        rail(&mut s, 1);
+        assert!(s.has("rule_stop0"));
+        assert!(s.page.live.is_some());
+        s.page.live = Some(Instant::now() - Duration::from_secs(2));
+        assert!(s.tick());
+        click(&mut s, "rule_stop0");
+        s.frame();
+        assert_eq!(config::load_state().last.unwrap().follow, 0);
+        assert_eq!((mins(90), mins(45)), ("2 min".to_string(), "45 s".to_string()));
+    }
+
+    #[test]
+    fn pick_a_running_app() {
+        let _g = testenv::lock();
+        let mut s = settings();
+        rail(&mut s, 1);
+        click(&mut s, "app_pick");
+        assert!(s.page.modal.is_some());
+        s.page.modal.as_mut().unwrap().apps = (0..30).map(|i| format!("App {i:02}")).collect();
+        s.frame();
+        s.save("settings-app-picker");
+        s.wheel(-240, 390.0, 280.0);
+        assert!(s.page.modal.as_ref().unwrap().top > 0);
+        s.wheel(240, 390.0, 280.0);
+        s.type_text("app 07");
+        assert_eq!(s.page.modal.as_ref().unwrap().top, 0);
+        // The one match, clicked.
+        s.click(390.0, (H as f32 - (H as f32 - 80.0).min(440.0)) / 2.0 + 20.0 + 44.0 + CTL + 10.0 + 14.0);
+        assert!(s.page.modal.is_none());
+        let c = save_now(&mut s);
+        assert_eq!((c.rules[0].kind, c.rules[0].pattern.as_str()), (RuleKind::Source, "app 07"));
+        // Typed by hand; Cancel; Esc.
+        click(&mut s, "app_pick");
+        s.page.modal.as_mut().unwrap().apps.clear();
+        s.type_text("Kiro");
+        s.click_id("app_typed");
+        assert!(save_now(&mut s).rules.iter().any(|r| r.pattern == "kiro"));
+        click(&mut s, "app_pick");
+        s.click_id("app_cancel");
+        assert!(s.page.modal.is_none());
+        click(&mut s, "app_pick");
+        s.key(key::ESCAPE);
+        assert!(s.page.modal.is_none() && !s.done());
+    }
+
+    #[test]
+    fn about_page_and_updates() {
+        let _g = testenv::lock();
+        let mut s = settings();
+        s.page.upd_kind = update::Kind::Manual;
+        about(&mut s);
+        assert_eq!(s.page.section, ABOUT);
+        let p = s.problems();
+        assert!(p.is_empty(), "{p:?}");
+        s.save("settings-about");
+        s.click_id("about_more");
+        assert_eq!(testenv::launched(1), vec!["waypoint --pick https://powernapps.net/r/waypoint"]);
+        // No network: the check fails, and says so.
+        let feed_at = testenv::root().join("www/api.github.com/repos/nappsllc/waypoint/releases/latest");
+        std::fs::create_dir_all(&feed_at).unwrap();
+        s.click_id("about_check");
+        settle_update(&mut s);
+        assert!(matches!(s.page.upd(), Upd::Failed(_)), "{:?}", s.page.upd());
+        std::fs::remove_dir_all(&feed_at).unwrap();
+        // Up to date.
+        let feed = format!(r#"{{"tag_name":"v{}","assets":[]}}"#, update::VERSION);
+        testenv::serve("https://api.github.com/repos/nappsllc/waypoint/releases/latest", feed.as_bytes());
+        s.click_id("update");
+        settle_update(&mut s);
+        assert_eq!(s.page.upd(), Upd::Latest);
+        // A newer one: a dot on About; Download opens the release page here.
+        testenv::serve("https://api.github.com/repos/nappsllc/waypoint/releases/latest", br#"{"tag_name":"v99.0.0","assets":[]}"#);
+        *s.page.upd.lock().unwrap() = Upd::Idle;
+        s.frame();
+        s.click_id("about_check");
+        settle_update(&mut s);
+        assert!(matches!(s.page.upd(), Upd::Available(_)));
+        s.save("settings-about-update");
+        rail(&mut s, 0);
+        click(&mut s, "update");
+        settle_update(&mut s);
+        assert!(testenv::launched(2).iter().any(|l| l.starts_with("xdg-open https://github.com/nappsllc/waypoint/releases")));
+        // The Store build has nothing to check.
+        s.page.upd_kind = update::Kind::Store;
+        about(&mut s);
+        let p = s.problems();
+        assert!(p.is_empty(), "{p:?}");
+        rail(&mut s, 0);
+    }
+
+    #[test]
+    fn footer_done_esc_and_the_config_file() {
+        let _g = testenv::lock();
+        let mut s = settings();
+        s.click_id("open_config");
+        assert!(testenv::launched(1)[0].starts_with("xdg-open ") && testenv::launched(1)[0].ends_with("config.json"));
+        s.page.cfg.picker_size = "small".into();
+        s.click_id("close");
+        assert!(s.done());
+        assert_eq!(config::load().picker_size, "small");
+        let mut s = settings();
+        s.key(key::ESCAPE);
+        assert!(s.done());
+    }
+
+    #[test]
+    fn a_tall_rail_scrolls() {
+        let _g = testenv::lock();
+        let c = Config {
+            custom_browsers: (0..14).map(|i| CustomBrowser { name: format!("B{i}"), path: "/x".into(), args: String::new() }).collect(),
+            ..Config::default()
+        };
+        config::save(&c).unwrap();
+        let mut s = settings();
+        s.wheel(-120 * 6, 100.0, 300.0);
+        assert!(s.page.rail_top > 0.0);
+        s.wheel(120 * 6, 100.0, 300.0);
+        assert_eq!(s.page.rail_top, 0.0);
+    }
+
+    #[test]
+    fn opened_by_hand_the_first_time_the_welcome_comes_first() {
+        let _g = testenv::lock();
+        let mut st = config::load_state();
+        st.update_checked = 0;
+        config::save_state(&st).unwrap();
+        assert!(!config::load_state().welcomed);
+    }
+}
