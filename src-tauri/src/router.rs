@@ -1,0 +1,311 @@
+//! Decides where a link goes: rules first, then login-flow follow, then the default.
+
+use crate::config::{Config, Rule, RuleKind, State};
+use url::Url;
+
+/// Turn a command-line argument into a URL we are willing to route.
+pub fn normalize_input(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if let Ok(u) = Url::parse(raw) {
+        if matches!(u.scheme(), "http" | "https" | "file") {
+            // Pass the original text through untouched: OAuth state and
+            // signatures must reach the browser byte for byte.
+            return Some(raw.to_string());
+        }
+        // A Windows path like C:\x.html parses with scheme "c".
+        if u.scheme().len() != 1 {
+            return None;
+        }
+    }
+    let path = std::path::Path::new(raw);
+    if path.is_file() {
+        let abs = std::fs::canonicalize(path).ok()?;
+        return Url::from_file_path(strip_verbatim(abs)).ok().map(String::from);
+    }
+    None
+}
+
+fn strip_verbatim(p: std::path::PathBuf) -> std::path::PathBuf {
+    // canonicalize() on Windows yields \\?\C:\..., which file URLs dislike.
+    let s = p.to_string_lossy();
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) => rest.into(),
+        None => p,
+    }
+}
+
+/// Follow well-known redirect wrappers to the real destination.
+pub fn unwrap(url: &str) -> String {
+    let mut current = url.to_string();
+    for _ in 0..3 {
+        let Ok(u) = Url::parse(&current) else { break };
+        let host = u.host_str().unwrap_or("").to_ascii_lowercase();
+        let path = u.path();
+        let param = if host.ends_with("safelinks.protection.outlook.com") {
+            Some("url")
+        } else if (host.starts_with("www.google.") || host.starts_with("google.")) && path == "/url" {
+            Some(if u.query_pairs().any(|(k, _)| k == "q") { "q" } else { "url" })
+        } else if matches!(host.as_str(), "l.facebook.com" | "lm.facebook.com" | "l.instagram.com") {
+            Some("u")
+        } else if host.ends_with("youtube.com") && path == "/redirect" {
+            Some("q")
+        } else if host == "slack-redir.net" {
+            Some("url")
+        } else {
+            None
+        };
+        let Some(param) = param else { break };
+        let Some(inner) = u.query_pairs().find(|(k, _)| k == param).map(|(_, v)| v.into_owned()) else {
+            break;
+        };
+        if !(inner.starts_with("http://") || inner.starts_with("https://")) {
+            break;
+        }
+        current = inner;
+    }
+    current
+}
+
+pub fn host_of(url: &str) -> String {
+    Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase()))
+        .unwrap_or_default()
+}
+
+fn without_scheme(url: &str) -> &str {
+    url.split_once("://").map(|(_, r)| r).unwrap_or(url)
+}
+
+/// Case-insensitive glob with `*` (any run) and `?` (one char).
+pub fn glob(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.to_lowercase().chars().collect();
+    let t: Vec<char> = text.to_lowercase().chars().collect();
+    let (mut pi, mut ti) = (0, 0);
+    let (mut star, mut mark) = (None, 0);
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            mark = ti;
+            pi += 1;
+        } else if let Some(s) = star {
+            pi = s + 1;
+            mark += 1;
+            ti = mark;
+        } else {
+            return false;
+        }
+    }
+    p[pi..].iter().all(|&c| c == '*')
+}
+
+fn domain_matches(pattern: &str, host: &str) -> bool {
+    let p = pattern
+        .trim()
+        .trim_start_matches("*.")
+        .trim_start_matches('.')
+        .to_ascii_lowercase();
+    !p.is_empty() && (host == p || host.ends_with(&format!(".{p}")))
+}
+
+/// App names compare without an `.exe` / `.app` suffix.
+fn app_name(s: &str) -> String {
+    let s = s.trim().to_lowercase();
+    s.strip_suffix(".exe")
+        .or_else(|| s.strip_suffix(".app"))
+        .unwrap_or(&s)
+        .to_string()
+}
+
+pub fn rule_matches(rule: &Rule, url: &str, host: &str, source: Option<&str>) -> bool {
+    let pat = rule.pattern.trim();
+    if pat.is_empty() {
+        return false;
+    }
+    match rule.kind {
+        RuleKind::Domain => domain_matches(pat, host),
+        RuleKind::Wildcard => {
+            if pat.contains("://") {
+                glob(pat, url)
+            } else {
+                glob(pat, without_scheme(url))
+            }
+        }
+        RuleKind::Regex => regex::RegexBuilder::new(pat)
+            .case_insensitive(true)
+            .build()
+            .map(|r| r.is_match(url))
+            .unwrap_or(false),
+        RuleKind::Contains => url.to_lowercase().contains(&pat.to_lowercase()),
+        RuleKind::Source => source.is_some_and(|s| glob(&app_name(pat), &app_name(s))),
+    }
+}
+
+pub fn is_loopback(host: &str) -> bool {
+    host == "localhost" || host.ends_with(".localhost") || host.starts_with("127.") || host == "::1"
+}
+
+/// Login hosts: `*.example.com` covers the apex too; a `/` adds a path glob.
+pub fn is_login_url(cfg: &Config, url: &str, host: &str) -> bool {
+    if is_loopback(host) {
+        return true;
+    }
+    let rest = without_scheme(url);
+    cfg.login_hosts.iter().any(|p| {
+        let p = p.trim();
+        if p.is_empty() {
+            false
+        } else if p.contains('/') {
+            glob(p, rest)
+        } else if let Some(base) = p.strip_prefix("*.") {
+            (!base.contains('*') && domain_matches(base, host)) || glob(p, host)
+        } else {
+            glob(p, host)
+        }
+    })
+}
+
+#[derive(serde::Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Decision {
+    /// The URL to open (after unwrapping).
+    pub url: String,
+    /// `None` means: ask with the picker.
+    pub target: Option<String>,
+    pub reason: String,
+}
+
+pub fn decide(
+    cfg: &Config,
+    known: &[String],
+    state: &State,
+    url: &str,
+    source: Option<&str>,
+    now: u64,
+) -> Decision {
+    let url = if cfg.unwrap_links { unwrap(url) } else { url.to_string() };
+    let host = host_of(&url);
+    let exists = |id: &str| known.iter().any(|k| k == id);
+
+    for (i, rule) in cfg.rules.iter().enumerate() {
+        if rule.enabled && exists(&rule.target) && rule_matches(rule, &url, &host, source) {
+            let reason = format!("Rule {}: {} \u{201c}{}\u{201d}", i + 1, kind_label(rule.kind), rule.pattern);
+            return Decision { url, target: Some(rule.target.clone()), reason };
+        }
+    }
+
+    if cfg.follow_login {
+        if let Some(last) = &state.last {
+            let fresh = now.saturating_sub(last.at) <= cfg.follow_minutes * 60;
+            // Only follow the app that started the flow, when we know it.
+            let same_app = match (source, last.source.as_deref()) {
+                (Some(a), Some(b)) => app_name(a) == app_name(b),
+                _ => true,
+            };
+            if fresh && same_app && exists(&last.target) && is_login_url(cfg, &url, &host) {
+                return Decision {
+                    url,
+                    target: Some(last.target.clone()),
+                    reason: "Login flow: same profile as the previous link".into(),
+                };
+            }
+        }
+    }
+
+    if let Some(t) = cfg.default_target.as_deref().filter(|t| exists(t)) {
+        return Decision { url, target: Some(t.to_string()), reason: "Default".into() };
+    }
+    if known.len() == 1 {
+        return Decision { url, target: Some(known[0].clone()), reason: "Only browser".into() };
+    }
+    Decision { url, target: None, reason: "No rule matched: ask".into() }
+}
+
+fn kind_label(k: RuleKind) -> &'static str {
+    match k {
+        RuleKind::Domain => "domain",
+        RuleKind::Wildcard => "wildcard",
+        RuleKind::Regex => "regex",
+        RuleKind::Contains => "contains",
+        RuleKind::Source => "from app",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::LastOpen;
+
+    fn rule(kind: RuleKind, pattern: &str, target: &str) -> Rule {
+        Rule { kind, pattern: pattern.into(), target: target.into(), enabled: true }
+    }
+
+    #[test]
+    fn globbing() {
+        assert!(glob("*.github.com/*", "api.github.com/x"));
+        assert!(glob("github.com/acme/*", "GitHub.com/acme/repo"));
+        assert!(!glob("github.com/acme/*", "github.com/other/repo"));
+        assert!(glob("a?c", "abc"));
+    }
+
+    #[test]
+    fn rules() {
+        let u = "https://docs.github.com/en?x=1";
+        let h = host_of(u);
+        assert!(rule_matches(&rule(RuleKind::Domain, "github.com", "t"), u, &h, None));
+        assert!(!rule_matches(&rule(RuleKind::Domain, "hub.com", "t"), u, &h, None));
+        assert!(rule_matches(&rule(RuleKind::Wildcard, "*.github.com/en*", "t"), u, &h, None));
+        assert!(rule_matches(&rule(RuleKind::Regex, r"docs\.github", "t"), u, &h, None));
+        assert!(rule_matches(&rule(RuleKind::Source, "kiro", "t"), u, &h, Some("Kiro.exe")));
+        assert!(!rule_matches(&rule(RuleKind::Source, "kiro", "t"), u, &h, None));
+    }
+
+    #[test]
+    fn unwraps_safelinks() {
+        let s = "https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fexample.com%2Fa%3Fb%3D1&data=x";
+        assert_eq!(unwrap(s), "https://example.com/a?b=1");
+        assert_eq!(unwrap("https://www.google.com/url?q=https://x.org/&sa=D"), "https://x.org/");
+        assert_eq!(unwrap("https://example.com/?url=https://x.org"), "https://example.com/?url=https://x.org");
+    }
+
+    #[test]
+    fn keeps_oauth_url_intact() {
+        let u = "https://view.awsapps.com/start/#/device?user_code=ABCD-EFGH&state=a%2Bb%3D";
+        assert_eq!(normalize_input(u).unwrap(), u);
+        assert!(normalize_input("kiro://callback").is_none());
+        assert!(normalize_input("--evil-flag").is_none());
+    }
+
+    #[test]
+    fn login_flow_follows_last_profile() {
+        let cfg = Config::default();
+        let known = vec!["chrome:Default".to_string(), "chrome:Profile 1".to_string()];
+        let mut st = State::default();
+        st.last = Some(LastOpen { target: "chrome:Profile 1".into(), source: Some("Kiro".into()), at: 1000 });
+
+        let d = decide(&cfg, &known, &st, "http://127.0.0.1:53111/oauth/callback?code=x", Some("Kiro"), 1100);
+        assert_eq!(d.target.as_deref(), Some("chrome:Profile 1"));
+        let d = decide(&cfg, &known, &st, "https://login.microsoftonline.com/common/oauth2", Some("kiro.exe"), 1100);
+        assert_eq!(d.target.as_deref(), Some("chrome:Profile 1"));
+        let d = decide(&cfg, &known, &st, "https://d-123.awsapps.com/start", None, 1100);
+        assert_eq!(d.target.as_deref(), Some("chrome:Profile 1"));
+        // Another app, too late, or not a login page: ask.
+        assert!(decide(&cfg, &known, &st, "http://localhost:1/cb", Some("Slack"), 1100).target.is_none());
+        assert!(decide(&cfg, &known, &st, "http://localhost:1/cb", Some("Kiro"), 1000 + 301).target.is_none());
+        assert!(decide(&cfg, &known, &st, "https://news.ycombinator.com", Some("Kiro"), 1100).target.is_none());
+    }
+
+    #[test]
+    fn rules_beat_default_and_skip_missing_targets() {
+        let mut cfg = Config::default();
+        cfg.default_target = Some("b".into());
+        cfg.rules = vec![rule(RuleKind::Domain, "x.com", "gone"), rule(RuleKind::Domain, "x.com", "a")];
+        let known = vec!["a".to_string(), "b".to_string()];
+        let st = State::default();
+        assert_eq!(decide(&cfg, &known, &st, "https://x.com", None, 0).target.as_deref(), Some("a"));
+        assert_eq!(decide(&cfg, &known, &st, "https://y.com", None, 0).target.as_deref(), Some("b"));
+    }
+}

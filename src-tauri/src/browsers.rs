@@ -1,0 +1,442 @@
+//! Finds installed browsers and their profiles.
+
+use crate::config::{Config, CustomBrowser};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+
+/// One thing the user can open a link in: a browser, or a browser profile.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Target {
+    pub id: String,
+    pub browser: String,
+    pub profile: Option<String>,
+    pub email: Option<String>,
+    /// CSS colour for the avatar.
+    pub color: String,
+    pub hidden: bool,
+    #[serde(skip)]
+    pub launch: Launch,
+}
+
+impl Target {
+    pub fn label(&self) -> String {
+        match &self.profile {
+            Some(p) => format!("{p} \u{2014} {}", self.browser),
+            None => self.browser.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Launch {
+    pub exe: PathBuf,
+    /// Arguments; `{url}` is replaced with the link, otherwise it is appended.
+    pub args: Vec<String>,
+    /// macOS: the .app bundle, launched through `open`.
+    pub app_bundle: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Chromium,
+    Firefox,
+    Plain,
+}
+
+struct Spec {
+    id: &'static str,
+    name: &'static str,
+    kind: Kind,
+    exes: Vec<PathBuf>,
+    data: Vec<PathBuf>,
+}
+
+pub fn detect(cfg: &Config) -> Vec<Target> {
+    let mut out: Vec<Target> = Vec::new();
+    for spec in specs() {
+        let Some(exe) = spec.exes.iter().find(|p| p.exists()) else { continue };
+        let (exe, bundle) = split_bundle(exe);
+        let launch = |args: Vec<String>| Launch { exe: exe.clone(), args, app_bundle: bundle.clone() };
+        let before = out.len();
+        match spec.kind {
+            Kind::Chromium => {
+                if let Some(dir) = spec.data.iter().find(|d| d.join("Local State").exists()) {
+                    for p in chromium_profiles(dir) {
+                        out.push(Target {
+                            id: format!("{}:{}", spec.id, p.dir),
+                            browser: spec.name.into(),
+                            profile: Some(p.name),
+                            email: p.email,
+                            color: p.color.unwrap_or_else(|| hash_color(&p.dir)),
+                            hidden: false,
+                            launch: launch(vec![format!("--profile-directory={}", p.dir)]),
+                        });
+                    }
+                }
+            }
+            Kind::Firefox => {
+                if let Some(dir) = spec.data.iter().find(|d| d.join("profiles.ini").exists()) {
+                    for name in firefox_profiles(dir) {
+                        out.push(Target {
+                            id: format!("{}:{}", spec.id, name),
+                            browser: spec.name.into(),
+                            color: hash_color(&name),
+                            profile: Some(name.clone()),
+                            email: None,
+                            hidden: false,
+                            launch: launch(vec!["-P".into(), name]),
+                        });
+                    }
+                }
+            }
+            Kind::Plain => {}
+        }
+        if out.len() == before {
+            out.push(Target {
+                id: spec.id.into(),
+                browser: spec.name.into(),
+                profile: None,
+                email: None,
+                color: hash_color(spec.id),
+                hidden: false,
+                launch: launch(vec![]),
+            });
+        }
+    }
+
+    #[cfg(windows)]
+    windows_registry_browsers(&mut out);
+
+    for c in &cfg.custom_browsers {
+        out.push(custom_target(c));
+    }
+    for t in &mut out {
+        t.hidden = cfg.hidden.contains(&t.id);
+    }
+    out
+}
+
+fn custom_target(c: &CustomBrowser) -> Target {
+    let path = PathBuf::from(c.path.trim());
+    let (exe, bundle) = split_bundle(&path);
+    Target {
+        id: format!("custom:{}", c.name),
+        browser: c.name.clone(),
+        profile: None,
+        email: None,
+        color: hash_color(&c.name),
+        hidden: false,
+        launch: Launch { exe, args: split_args(&c.args), app_bundle: bundle },
+    }
+}
+
+/// On macOS a spec points at the .app bundle; elsewhere at the executable.
+fn split_bundle(p: &Path) -> (PathBuf, Option<PathBuf>) {
+    if p.extension().is_some_and(|e| e == "app") {
+        (PathBuf::from("/usr/bin/open"), Some(p.to_path_buf()))
+    } else {
+        (p.to_path_buf(), None)
+    }
+}
+
+/// Splits on whitespace, keeping "double quoted" parts together.
+pub fn split_args(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quoted = false;
+    let mut any = false;
+    for c in s.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                any = true;
+            }
+            c if c.is_whitespace() && !quoted => {
+                if any {
+                    out.push(std::mem::take(&mut cur));
+                    any = false;
+                }
+            }
+            c => {
+                cur.push(c);
+                any = true;
+            }
+        }
+    }
+    if any {
+        out.push(cur);
+    }
+    out
+}
+
+struct ChromiumProfile {
+    dir: String,
+    name: String,
+    email: Option<String>,
+    color: Option<String>,
+}
+
+fn chromium_profiles(data: &Path) -> Vec<ChromiumProfile> {
+    let Ok(text) = std::fs::read_to_string(data.join("Local State")) else { return vec![] };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else { return vec![] };
+    let Some(cache) = json.pointer("/profile/info_cache").and_then(|v| v.as_object()) else {
+        return vec![];
+    };
+    let mut list: Vec<ChromiumProfile> = cache
+        .iter()
+        .filter(|(dir, v)| {
+            data.join(dir).is_dir()
+                && !v.get("is_ephemeral").and_then(|b| b.as_bool()).unwrap_or(false)
+                && !v.get("is_omitted_from_profile_list").and_then(|b| b.as_bool()).unwrap_or(false)
+        })
+        .map(|(dir, v)| {
+            let s = |k: &str| v.get(k).and_then(|x| x.as_str()).filter(|x| !x.is_empty()).map(str::to_string);
+            let color = v
+                .get("profile_highlight_color")
+                .and_then(|c| c.as_i64())
+                .map(|c| format!("#{:06x}", c & 0xFF_FFFF));
+            ChromiumProfile {
+                dir: dir.clone(),
+                name: s("name").or_else(|| s("gaia_name")).unwrap_or_else(|| dir.clone()),
+                email: s("user_name"),
+                color,
+            }
+        })
+        .collect();
+    let order = |d: &str| -> (u32, String) {
+        if d == "Default" {
+            (0, String::new())
+        } else {
+            let n = d.rsplit(' ').next().and_then(|n| n.parse().ok()).unwrap_or(u32::MAX);
+            (n.saturating_add(1), d.to_string())
+        }
+    };
+    list.sort_by_key(|p| order(&p.dir));
+    list
+}
+
+fn firefox_profiles(data: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(data.join("profiles.ini")) else { return vec![] };
+    let mut names = Vec::new();
+    let mut in_profile = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_profile = line.starts_with("[Profile");
+        } else if in_profile {
+            if let Some(name) = line.strip_prefix("Name=") {
+                names.push(name.to_string());
+            }
+        }
+    }
+    names
+}
+
+fn hash_color(s: &str) -> String {
+    const PALETTE: [&str; 8] = [
+        "#4f6bed", "#0f9d8a", "#d9480f", "#ae3ec9", "#e8590c", "#1c7ed6", "#2b8a3e", "#c2255c",
+    ];
+    let h = s.bytes().fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32);
+    PALETTE[(h as usize) % PALETTE.len()].into()
+}
+
+fn home() -> PathBuf {
+    dirs::home_dir().unwrap_or_default()
+}
+
+#[cfg(windows)]
+fn specs() -> Vec<Spec> {
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from).unwrap_or_default();
+    let local = env("LOCALAPPDATA");
+    let roaming = env("APPDATA");
+    let bases = [local.clone(), env("ProgramFiles"), env("ProgramFiles(x86)")];
+    let installed = |rel: &str| bases.iter().map(|b| b.join(rel)).collect::<Vec<_>>();
+    let s = |id, name, kind, rel: &str, data: Vec<PathBuf>| Spec { id, name, kind, exes: installed(rel), data };
+    use Kind::*;
+    vec![
+        s("chrome", "Chrome", Chromium, r"Google\Chrome\Application\chrome.exe", vec![local.join(r"Google\Chrome\User Data")]),
+        s("edge", "Edge", Chromium, r"Microsoft\Edge\Application\msedge.exe", vec![local.join(r"Microsoft\Edge\User Data")]),
+        s("brave", "Brave", Chromium, r"BraveSoftware\Brave-Browser\Application\brave.exe", vec![local.join(r"BraveSoftware\Brave-Browser\User Data")]),
+        s("vivaldi", "Vivaldi", Chromium, r"Vivaldi\Application\vivaldi.exe", vec![local.join(r"Vivaldi\User Data")]),
+        s("chromium", "Chromium", Chromium, r"Chromium\Application\chrome.exe", vec![local.join(r"Chromium\User Data")]),
+        s("opera", "Opera", Plain, r"Programs\Opera\opera.exe", vec![]),
+        s("operagx", "Opera GX", Plain, r"Programs\Opera GX\opera.exe", vec![]),
+        s("firefox", "Firefox", Firefox, r"Mozilla Firefox\firefox.exe", vec![roaming.join(r"Mozilla\Firefox")]),
+        s("firefoxdev", "Firefox Developer", Firefox, r"Firefox Developer Edition\firefox.exe", vec![roaming.join(r"Mozilla\Firefox")]),
+        s("zen", "Zen", Firefox, r"Zen Browser\zen.exe", vec![roaming.join("zen")]),
+        s("librewolf", "LibreWolf", Firefox, r"LibreWolf\librewolf.exe", vec![roaming.join("librewolf")]),
+        s("floorp", "Floorp", Firefox, r"Ablaze Floorp\floorp.exe", vec![roaming.join("Floorp")]),
+        s("waterfox", "Waterfox", Firefox, r"Waterfox\waterfox.exe", vec![roaming.join("Waterfox")]),
+    ]
+}
+
+/// Picks up any other browser registered with Windows (Arc, Thorium, ...).
+#[cfg(windows)]
+fn windows_registry_browsers(out: &mut Vec<Target>) {
+    use winreg::enums::*;
+    use winreg::RegKey;
+    let roots = [
+        (HKEY_CURRENT_USER, r"Software\Clients\StartMenuInternet"),
+        (HKEY_LOCAL_MACHINE, r"SOFTWARE\Clients\StartMenuInternet"),
+        (HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Clients\StartMenuInternet"),
+    ];
+    let me = std::env::current_exe().ok().map(|p| p.to_string_lossy().to_lowercase());
+    for (hive, path) in roots {
+        let Ok(root) = RegKey::predef(hive).open_subkey(path) else { continue };
+        for name in root.enum_keys().flatten() {
+            let Ok(key) = root.open_subkey(&name) else { continue };
+            let Ok(cmd) = key.open_subkey(r"shell\open\command").and_then(|k| k.get_value::<String, _>("")) else {
+                continue;
+            };
+            let exe = first_token(&cmd);
+            let lower = exe.to_lowercase();
+            let known = out.iter().any(|t| t.launch.exe.to_string_lossy().to_lowercase() == lower);
+            if known || me.as_deref() == Some(lower.as_str()) || !Path::new(&exe).exists() {
+                continue;
+            }
+            let display: String = key.get_value("").unwrap_or_else(|_| name.clone());
+            let id = format!("sys:{}", name.to_lowercase().replace(' ', "-"));
+            if out.iter().any(|t| t.id == id) {
+                continue;
+            }
+            out.push(Target {
+                color: hash_color(&id),
+                id,
+                browser: display,
+                profile: None,
+                email: None,
+                hidden: false,
+                launch: Launch { exe: exe.into(), args: vec![], app_bundle: None },
+            });
+        }
+    }
+}
+
+#[cfg(windows)]
+fn first_token(cmd: &str) -> String {
+    let cmd = cmd.trim();
+    if let Some(rest) = cmd.strip_prefix('"') {
+        rest.split('"').next().unwrap_or("").to_string()
+    } else {
+        cmd.split_whitespace().next().unwrap_or("").to_string()
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn specs() -> Vec<Spec> {
+    let support = home().join("Library/Application Support");
+    let apps = |names: &[&str]| {
+        let mut v = Vec::new();
+        for n in names {
+            v.push(PathBuf::from("/Applications").join(n));
+            v.push(home().join("Applications").join(n));
+        }
+        v
+    };
+    let s = |id, name, kind, bundles: &[&str], data: Vec<PathBuf>| Spec { id, name, kind, exes: apps(bundles), data };
+    use Kind::*;
+    vec![
+        s("safari", "Safari", Plain, &["Safari.app"], vec![]),
+        s("chrome", "Chrome", Chromium, &["Google Chrome.app"], vec![support.join("Google/Chrome")]),
+        s("edge", "Edge", Chromium, &["Microsoft Edge.app"], vec![support.join("Microsoft Edge")]),
+        s("brave", "Brave", Chromium, &["Brave Browser.app"], vec![support.join("BraveSoftware/Brave-Browser")]),
+        s("vivaldi", "Vivaldi", Chromium, &["Vivaldi.app"], vec![support.join("Vivaldi")]),
+        s("chromium", "Chromium", Chromium, &["Chromium.app"], vec![support.join("Chromium")]),
+        s("arc", "Arc", Plain, &["Arc.app"], vec![]),
+        s("opera", "Opera", Plain, &["Opera.app"], vec![]),
+        s("orion", "Orion", Plain, &["Orion.app"], vec![]),
+        s("firefox", "Firefox", Firefox, &["Firefox.app"], vec![support.join("Firefox")]),
+        s("firefoxdev", "Firefox Developer", Firefox, &["Firefox Developer Edition.app"], vec![support.join("Firefox")]),
+        s("zen", "Zen", Firefox, &["Zen.app", "Zen Browser.app"], vec![support.join("zen")]),
+        s("librewolf", "LibreWolf", Firefox, &["LibreWolf.app"], vec![support.join("librewolf")]),
+        s("floorp", "Floorp", Firefox, &["Floorp.app"], vec![support.join("Floorp")]),
+    ]
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn specs() -> Vec<Spec> {
+    let h = home();
+    let cfg = h.join(".config");
+    let path_dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    let bins = |names: &[&str]| {
+        names
+            .iter()
+            .flat_map(|n| path_dirs.iter().map(move |d| d.join(n)))
+            .collect::<Vec<_>>()
+    };
+    let flatpak = |app: &str| {
+        vec![
+            PathBuf::from("/var/lib/flatpak/exports/bin").join(app),
+            h.join(".local/share/flatpak/exports/bin").join(app),
+        ]
+    };
+    let var = |app: &str, rel: &str| h.join(".var/app").join(app).join(rel);
+    let s = |id, name, kind, exes, data| Spec { id, name, kind, exes, data };
+    use Kind::*;
+    vec![
+        s("chrome", "Chrome", Chromium, bins(&["google-chrome-stable", "google-chrome"]), vec![cfg.join("google-chrome")]),
+        s("edge", "Edge", Chromium, bins(&["microsoft-edge-stable", "microsoft-edge"]), vec![cfg.join("microsoft-edge")]),
+        s("brave", "Brave", Chromium, bins(&["brave-browser", "brave"]), vec![cfg.join("BraveSoftware/Brave-Browser")]),
+        s("vivaldi", "Vivaldi", Chromium, bins(&["vivaldi-stable", "vivaldi"]), vec![cfg.join("vivaldi")]),
+        s("chromium", "Chromium", Chromium, bins(&["chromium", "chromium-browser"]),
+          vec![cfg.join("chromium"), h.join("snap/chromium/common/chromium")]),
+        s("opera", "Opera", Plain, bins(&["opera"]), vec![]),
+        s("firefox", "Firefox", Firefox, bins(&["firefox"]),
+          vec![h.join(".mozilla/firefox"), h.join("snap/firefox/common/.mozilla/firefox")]),
+        s("zen", "Zen", Firefox, bins(&["zen-browser", "zen"]), vec![h.join(".zen")]),
+        s("librewolf", "LibreWolf", Firefox, bins(&["librewolf"]), vec![h.join(".librewolf")]),
+        s("chrome-flatpak", "Chrome (Flatpak)", Chromium, flatpak("com.google.Chrome"),
+          vec![var("com.google.Chrome", "config/google-chrome")]),
+        s("edge-flatpak", "Edge (Flatpak)", Chromium, flatpak("com.microsoft.Edge"),
+          vec![var("com.microsoft.Edge", "config/microsoft-edge")]),
+        s("brave-flatpak", "Brave (Flatpak)", Chromium, flatpak("com.brave.Browser"),
+          vec![var("com.brave.Browser", "config/BraveSoftware/Brave-Browser")]),
+        s("chromium-flatpak", "Chromium (Flatpak)", Chromium, flatpak("org.chromium.Chromium"),
+          vec![var("org.chromium.Chromium", "config/chromium")]),
+        s("firefox-flatpak", "Firefox (Flatpak)", Firefox, flatpak("org.mozilla.firefox"),
+          vec![var("org.mozilla.firefox", ".mozilla/firefox")]),
+        s("zen-flatpak", "Zen (Flatpak)", Firefox, flatpak("app.zen_browser.zen"),
+          vec![var("app.zen_browser.zen", ".zen")]),
+        s("librewolf-flatpak", "LibreWolf (Flatpak)", Firefox, flatpak("io.gitlab.librewolf-community"),
+          vec![var("io.gitlab.librewolf-community", ".librewolf")]),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn args_split() {
+        assert_eq!(split_args(r#"--new-window "{url}" -x"#), vec!["--new-window", "{url}", "-x"]);
+        assert_eq!(split_args(r#"--a="b c""#), vec!["--a=b c"]);
+        assert!(split_args("  ").is_empty());
+    }
+
+    #[test]
+    fn reads_profiles() {
+        let dir = std::env::temp_dir().join(format!("bp-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Default")).unwrap();
+        std::fs::create_dir_all(dir.join("Profile 2")).unwrap();
+        std::fs::write(
+            dir.join("Local State"),
+            r#"{"profile":{"info_cache":{
+                "Profile 2":{"name":"Work","user_name":"me@work.com","profile_highlight_color":-16752385},
+                "Default":{"name":"Personal"},
+                "Profile 9":{"name":"Deleted"}}}}"#,
+        )
+        .unwrap();
+        let p = chromium_profiles(&dir);
+        assert_eq!(p.len(), 2);
+        assert_eq!(p[0].name, "Personal");
+        assert_eq!(p[1].email.as_deref(), Some("me@work.com"));
+        assert_eq!(p[1].color.as_deref(), Some("#0060ff"));
+
+        std::fs::write(dir.join("profiles.ini"), "[General]\nStartWithLastProfile=1\n[Profile1]\nName=dev\nPath=x\n[Profile0]\nName=default-release\n[Install123]\nDefault=x\n").unwrap();
+        assert_eq!(firefox_profiles(&dir), vec!["dev", "default-release"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
