@@ -123,6 +123,7 @@ pub fn run_tray() {
         std::thread::spawn(|| loop {
             std::thread::sleep(crate::tray::POLL);
             if !crate::tray::wanted() {
+                crate::tray::hand_over();
                 std::process::exit(0);
             }
         });

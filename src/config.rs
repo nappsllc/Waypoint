@@ -62,6 +62,8 @@ pub struct Config {
     pub picker_group: String,
     /// Stay in the tray between links (off: start per link, then exit).
     pub keep_in_tray: bool,
+    /// Look for a new version once a day (installing always asks).
+    pub auto_update: bool,
 }
 
 
@@ -99,6 +101,7 @@ impl Default for Config {
             picker_size: "medium".into(),
             picker_group: "browser".into(),
             keep_in_tray: false,
+            auto_update: true,
         }
     }
 }
@@ -140,6 +143,10 @@ pub struct State {
     pub welcomed: bool,
     /// The picker's size as the user last dragged it (logical px).
     pub picker_window: Option<(u32, u32)>,
+    /// When updates were last looked for (Unix seconds) and the newest
+    /// version seen then.
+    pub update_checked: u64,
+    pub update_latest: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -281,6 +288,7 @@ impl Config {
             ("pickerSize", self.picker_size.as_str().into()),
             ("pickerGroup", self.picker_group.as_str().into()),
             ("keepInTray", self.keep_in_tray.into()),
+            ("autoUpdate", self.auto_update.into()),
         ])
     }
 
@@ -302,6 +310,7 @@ impl Config {
             picker_size: str_of(v, "pickerSize").unwrap_or(d.picker_size),
             picker_group: str_of(v, "pickerGroup").unwrap_or(d.picker_group),
             keep_in_tray: b("keepInTray", d.keep_in_tray),
+            auto_update: b("autoUpdate", d.auto_update),
         }
     }
 }
@@ -317,6 +326,8 @@ impl State {
             ("previousDefault", self.previous_default.clone().into()),
             ("welcomed", self.welcomed.into()),
             ("pickerWindow", win),
+            ("updateChecked", self.update_checked.into()),
+            ("updateLatest", self.update_latest.clone().into()),
         ])
     }
 
@@ -336,6 +347,8 @@ impl State {
                 let n = |k: &str| u32::try_from(p.get(k)?.as_i64()?).ok();
                 Some((n("w")?, n("h")?))
             }),
+            update_checked: v.get("updateChecked").and_then(Value::as_i64).and_then(|n| u64::try_from(n).ok()).unwrap_or(0),
+            update_latest: str_of(v, "updateLatest"),
         }
     }
 }

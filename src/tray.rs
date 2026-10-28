@@ -21,6 +21,8 @@ pub enum MenuItem {
     /// Enabled while the clipboard holds a link.
     OpenClipboard(bool),
     Settings,
+    /// A newer version was found: opens Settings, which installs it.
+    Update,
     Separator,
     Quit,
 }
@@ -30,6 +32,7 @@ impl MenuItem {
         match self {
             MenuItem::OpenClipboard(_) => "Open link from clipboard",
             MenuItem::Settings => "Settings…",
+            MenuItem::Update => "Update available…",
             MenuItem::Separator => "",
             MenuItem::Quit => "Quit Waypoint",
         }
@@ -41,6 +44,7 @@ impl MenuItem {
             MenuItem::Settings => 2,
             MenuItem::Separator => 3,
             MenuItem::Quit => 4,
+            MenuItem::Update => 5,
         }
     }
 
@@ -56,7 +60,12 @@ impl MenuItem {
 
 /// The menu as it is now.
 pub fn current_menu() -> Vec<MenuItem> {
-    vec![MenuItem::OpenClipboard(clipboard_link().is_some()), MenuItem::Settings, MenuItem::Separator, MenuItem::Quit]
+    let mut m = vec![MenuItem::OpenClipboard(clipboard_link().is_some()), MenuItem::Settings];
+    if crate::update::known_newer().is_some() {
+        m.push(MenuItem::Update);
+    }
+    m.extend([MenuItem::Separator, MenuItem::Quit]);
+    m
 }
 
 /// The items with their menu ids.
@@ -126,7 +135,7 @@ pub fn activate(item: MenuItem) {
                 crate::platform::spawn_self(&["--pick", &url]);
             }
         }
-        MenuItem::Settings => click(),
+        MenuItem::Settings | MenuItem::Update => click(),
         MenuItem::Separator => {}
         MenuItem::Quit => QUIT.store(true, Ordering::SeqCst),
     }
@@ -139,17 +148,53 @@ pub fn quitting() -> bool {
 }
 
 /// The icon should stay: not quit from its menu, and the setting is on.
+/// (Looked at every few seconds, so the daily update check rides on it.)
 pub fn wanted() -> bool {
-    !QUIT.load(Ordering::SeqCst) && crate::config::load().keep_in_tray
+    let on = !QUIT.load(Ordering::SeqCst) && crate::config::load().keep_in_tray && !replaced();
+    if on {
+        crate::update::check_if_due();
+    }
+    on
 }
 
-/// Held while the icon runs: a second `--tray` leaves at once.
+/// This program's file and its time when the icon started.
+static STARTED_AS: OnceLock<Option<(std::path::PathBuf, std::time::SystemTime)>> = OnceLock::new();
+
+fn exe_stamp() -> Option<(std::path::PathBuf, std::time::SystemTime)> {
+    let exe = std::env::current_exe().ok()?;
+    let t = std::fs::metadata(&exe).and_then(|m| m.modified()).ok()?;
+    Some((exe, t))
+}
+
+/// An update put a new program in place: the icon starts it and leaves.
+fn replaced() -> bool {
+    let Some(Some((exe, t))) = STARTED_AS.get() else { return false };
+    std::fs::metadata(exe).and_then(|m| m.modified()).is_ok_and(|now| now != *t)
+}
+
+/// Start the updated program's icon (its lock waits for this one's).
+pub fn hand_over() {
+    if let Some(Some((exe, _))) = STARTED_AS.get()
+        && replaced()
+        && !QUIT.load(Ordering::SeqCst)
+    {
+        let _ = std::process::Command::new(exe).arg("--tray").spawn();
+    }
+}
+
+/// Held while the icon runs: a second `--tray` leaves (after waiting a
+/// moment for one that is handing over).
 fn single_instance() -> Option<std::fs::File> {
     let dir = crate::config::dir();
     let _ = std::fs::create_dir_all(&dir);
     let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("tray.lock")).ok()?;
-    f.try_lock().ok()?;
-    Some(f)
+    for _ in 0..15 {
+        if f.try_lock().is_ok() {
+            return Some(f);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    None
 }
 
 /// `waypoint --tray`.
@@ -157,13 +202,16 @@ pub fn run() {
     if !wanted() {
         return;
     }
-    let Some(_lock) = single_instance() else { return };
+    let Some(lock) = single_instance() else { return };
+    STARTED_AS.get_or_init(exe_stamp);
     #[cfg(windows)]
     crate::tray_win::run();
     #[cfg(target_os = "macos")]
     crate::mac::run_tray();
     #[cfg(target_os = "linux")]
     crate::tray_linux::run();
+    drop(lock);
+    hand_over();
 }
 
 /// The Settings switch: start or stop at login, and start the icon now

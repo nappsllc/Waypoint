@@ -7,7 +7,9 @@ use super::*;
 use crate::config::{self, Config, CustomBrowser, Rule, RuleKind};
 use crate::ui::controls::wrap;
 use crate::ui::TextState;
+use crate::update::{self, Release};
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const W: u32 = 780;
@@ -36,6 +38,19 @@ const SIZES: [(&str, &str); 3] = [("small", "Small"), ("medium", "Medium"), ("la
 const ORDERS: [(&str, &str); 2] = [("browser", "By browser"), ("name", "A\u{2013}Z")];
 const MINUTES: [(u64, &str); 4] = [(1, "1 min"), (5, "5 min"), (15, "15 min"), (60, "1 hour")];
 const THEMES: [(&str, &str); 3] = [("system", "System"), ("light", "Light"), ("dark", "Dark")];
+
+/// Where an update stands (shared with its worker thread).
+#[derive(Clone, PartialEq)]
+enum Upd {
+    Idle,
+    Checking,
+    Latest,
+    Available(Release),
+    Installing(String),
+    Failed(String),
+    /// Installed: start this exe and close.
+    Restart(std::path::PathBuf),
+}
 
 /// The running-app chooser over the window.
 struct AppPicker {
@@ -66,6 +81,9 @@ struct Settings {
     focus_next: Option<String>,
     close: bool,
     pics: Pics,
+    upd: Arc<Mutex<Upd>>,
+    upd_seen: Upd,
+    upd_kind: update::Kind,
 }
 
 impl Settings {
@@ -92,6 +110,93 @@ impl Settings {
             focus_next: None,
             close: false,
             pics: Pics::default(),
+            upd: Arc::new(Mutex::new(Upd::Idle)),
+            upd_seen: Upd::Idle,
+            upd_kind: update::Kind::now(),
+        }
+    }
+
+    fn upd(&self) -> Upd {
+        self.upd.lock().map(|u| u.clone()).unwrap_or(Upd::Idle)
+    }
+
+    /// Ask GitHub on a thread; the section shows the answer.
+    fn check_update(&self) {
+        if matches!(self.upd(), Upd::Checking | Upd::Installing(_)) {
+            return;
+        }
+        let slot = self.upd.clone();
+        let set = move |u: Upd| {
+            if let Ok(mut g) = slot.lock() {
+                *g = u;
+            }
+        };
+        set(Upd::Checking);
+        std::thread::spawn(move || {
+            set(match update::check() {
+                Ok(Some(r)) => Upd::Available(r),
+                Ok(None) => Upd::Latest,
+                Err(e) => Upd::Failed(e),
+            })
+        });
+    }
+
+    fn install_update(&self, rel: Release) {
+        let slot = self.upd.clone();
+        let set = move |u: Upd| {
+            if let Ok(mut g) = slot.lock() {
+                *g = u;
+            }
+        };
+        set(Upd::Installing(rel.version.clone()));
+        std::thread::spawn(move || {
+            set(match update::install(&rel) {
+                Ok(update::Installed::Restart(exe)) => Upd::Restart(exe),
+                Ok(update::Installed::PageOpened) => Upd::Available(rel),
+                Err(e) => Upd::Failed(e),
+            })
+        });
+    }
+
+    fn updates(&mut self, ui: &mut Ui, tok: &Tok) {
+        sec(ui, tok, "Updates");
+        if !self.upd_kind.checks() {
+            note(ui, tok, "The Microsoft Store keeps Waypoint up to date.");
+            return;
+        }
+        srow(ui, tok, "Check for updates", Some("Once a day, quietly. Nothing is installed until you click Update."), |ui| {
+            ui.switch("auto_update", &mut self.cfg.auto_update, tok);
+        });
+        let manual = self.upd_kind == update::Kind::Manual;
+        let here = update::VERSION;
+        let (label, help, button): (String, Option<String>, Option<(&str, bool)>) = match self.upd() {
+            Upd::Idle => (format!("Waypoint {here}"), None, Some(("Check now", false))),
+            Upd::Checking => ("Checking for updates\u{2026}".into(), None, None),
+            Upd::Latest => (format!("Waypoint {here} is up to date"), None, Some(("Check now", false))),
+            Upd::Available(r) => (
+                format!("Waypoint {} is available", r.version),
+                Some(if manual {
+                    format!("You have {here}. Your package manager installs it, or download it from the releases page.")
+                } else {
+                    format!("You have {here}. Waypoint restarts with the new version.")
+                }),
+                Some((if manual { "Download" } else { "Update" }, true)),
+            ),
+            Upd::Installing(v) => (format!("Installing {v}\u{2026}"), Some("Downloading and checking it.".into()), None),
+            Upd::Failed(e) => ("The update did not work".into(), Some(e), Some(("Try again", false))),
+            Upd::Restart(_) => ("Restarting\u{2026}".into(), None, None),
+        };
+        let mut clicked = false;
+        srow(ui, tok, &label, help.as_deref(), |ui| {
+            if let Some((b, pri)) = button {
+                clicked = ui.cbutton("update", b, None, pri, tok);
+            }
+        });
+        if clicked {
+            match self.upd() {
+                Upd::Available(r) => self.install_update(r),
+                _ => self.check_update(),
+            }
         }
     }
 
@@ -290,6 +395,16 @@ impl Page for Settings {
         }
         if self.status.as_ref().is_some_and(|s| s.2.elapsed() >= Duration::from_secs(6)) {
             self.status = None;
+            again = true;
+        }
+        let u = self.upd();
+        if u != self.upd_seen {
+            if let Upd::Restart(exe) = &u {
+                self.save();
+                update::restart(exe);
+                self.close = true;
+            }
+            self.upd_seen = u;
             again = true;
         }
         again
@@ -516,6 +631,8 @@ impl Settings {
         srow(ui, tok, "Keep in tray", Some(TRAY_HELP), |ui| {
             ui.switch("keep_in_tray", &mut self.cfg.keep_in_tray, tok);
         });
+
+        self.updates(ui, tok);
 
         sec(ui, tok, "Profiles");
         note(ui, tok, "Turn a profile off to leave it out of the picker. Rules can still send links to it.");
@@ -822,6 +939,14 @@ impl Settings {
 
 /// Show Settings until it is closed.
 pub fn run() {
+    update::clean_up();
     let mut s = Settings::new();
+    // The daily look, or the details of a version seen before.
+    if s.upd_kind.checks() && s.cfg.auto_update {
+        let st = config::load_state();
+        if update::known_newer().is_some() || config::now().saturating_sub(st.update_checked) >= update::DAY {
+            s.check_update();
+        }
+    }
     run_page(&mut s, "Waypoint", W, H, false, None);
 }

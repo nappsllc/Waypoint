@@ -13,6 +13,7 @@ mod mac;
 mod platform;
 mod regex;
 mod router;
+mod sha256;
 mod tray;
 #[cfg(target_os = "linux")]
 mod tray_linux;
@@ -20,6 +21,7 @@ mod tray_linux;
 mod tray_macos;
 #[cfg(windows)]
 mod tray_win;
+mod update;
 mod views;
 #[cfg(windows)]
 mod win32;
@@ -91,6 +93,7 @@ Usage:
   waypoint --settings     open settings (the welcome the first time)
   waypoint --welcome      show the welcome again
   waypoint --tray         keep an icon in the tray (when Keep in tray is on)
+  waypoint --check-update say whether a newer version is out
   waypoint --register     make Waypoint the default browser
   waypoint --unregister   stop being the default browser
   waypoint --register --quiet   (Windows) list Waypoint as a browser, open nothing
@@ -148,6 +151,17 @@ fn main() {
             Ok(m) => println!("{m}"),
             Err(m) => {
                 eprintln!("{m}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    if flag("--check-update") {
+        match update::check() {
+            Ok(Some(r)) => println!("Waypoint {} is available (this is {}).", r.version, update::VERSION),
+            Ok(None) => println!("Waypoint {} is up to date.", update::VERSION),
+            Err(e) => {
+                eprintln!("{e}");
                 std::process::exit(1);
             }
         }
