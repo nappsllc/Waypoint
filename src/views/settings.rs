@@ -111,6 +111,12 @@ impl Settings {
             Ok(()) => self.saved = now,
             Err(e) => return self.say(format!("Could not save: {e}"), true),
         }
+        // A new tile size: the picker sizes itself again.
+        if before.picker_size != self.cfg.picker_size {
+            let mut st = config::load_state();
+            st.picker_window = None;
+            let _ = config::save_state(&st);
+        }
         if before.keep_in_tray != self.cfg.keep_in_tray
             && let Err(e) = crate::tray::apply(self.cfg.keep_in_tray)
         {
@@ -817,5 +823,5 @@ impl Settings {
 /// Show Settings until it is closed.
 pub fn run() {
     let mut s = Settings::new();
-    run_page(&mut s, "Waypoint", W, H, false);
+    run_page(&mut s, "Waypoint", W, H, false, None);
 }

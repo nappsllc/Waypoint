@@ -324,6 +324,6 @@ pub fn run() -> bool {
         content_h: 0.0,
         end: None,
     };
-    run_page(&mut p, "Welcome to Waypoint", W, H, false);
+    run_page(&mut p, "Welcome to Waypoint", W, H, false, None);
     p.end == Some(true)
 }

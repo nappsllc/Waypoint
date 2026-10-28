@@ -79,6 +79,30 @@ pub fn browser(t: &Target, px: u32) -> Option<Img> {
     }
 }
 
+/// The icon of the app a link came from (`name` as `source_app` gave it).
+pub fn app(name: &str, px: u32) -> Option<Img> {
+    #[cfg(windows)]
+    {
+        let _ = name;
+        win::exe_icon(&crate::platform::source_path()?, px)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = crate::dirs::home_dir().unwrap_or_default();
+        let dirs = [std::path::PathBuf::from("/Applications"), "/System/Applications".into(), home.join("Applications")];
+        let path = dirs.iter().map(|d| d.join(format!("{name}.app"))).find(|p| p.exists())?;
+        mac::file_icon(&path, px)
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let mut names = vec![name.to_string(), name.to_lowercase()];
+        if let Some(stem) = crate::platform::source_path().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())) {
+            names.push(stem);
+        }
+        linux::theme_named(&names, px)
+    }
+}
+
 // ---------------------------------------------------------------- Windows
 
 #[cfg(windows)]
@@ -313,9 +337,14 @@ mod linux {
 
     /// The smallest theme PNG at least `px` square, else the largest.
     pub fn theme_icon(t: &Target, px: u32) -> Option<Img> {
+        theme_named(&names(t), px)
+    }
+
+    /// The first of `names` the icon theme has.
+    pub fn theme_named(names: &[String], px: u32) -> Option<Img> {
         const SIZES: [u32; 7] = [32, 48, 64, 96, 128, 256, 512];
         let dirs = data_dirs();
-        for name in names(t) {
+        for name in names {
             let mut order: Vec<u32> = SIZES.iter().copied().filter(|s| *s >= px).collect();
             order.extend(SIZES.iter().rev().copied().filter(|s| *s < px));
             for s in order {

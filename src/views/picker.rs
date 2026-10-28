@@ -1,7 +1,7 @@
 //! The profile picker: the link, a tile per browser profile (the
 //! browser's icon with the profile's picture, its name and e-mail), grouped
-//! by browser or A to Z; click, 1–9, or arrows and Enter. Below: remember
-//! the choice, Add rule (a rule built in place), Copy link, Settings.
+//! by browser or A to Z; click, 1–9, or arrows and Enter. Below: Add rule
+//! (a rule built in place), Copy link and Settings as icons.
 
 use super::*;
 use crate::config::{self, Config, Rule, RuleKind};
@@ -10,11 +10,10 @@ use crate::wind::key;
 use std::time::Instant;
 
 const PAD: f32 = 18.0;
-const HEAD_H: f32 = 84.0;
+const HEAD_H: f32 = 60.0;
 const GROUP_H: f32 = 30.0;
 const GAP: f32 = 10.0;
 const COLS: usize = 5;
-const REMEMBER_H: f32 = 64.0;
 const FOOT_H: f32 = 52.0;
 const CTL: f32 = 28.0;
 const GROUPS: [(&str, &str); 2] = [("browser", "By browser"), ("name", "A\u{2013}Z")];
@@ -57,7 +56,6 @@ struct Picker {
     sel: usize,
     scroll: f32,
     view_h: f32,
-    remember: usize,
     th: Theme,
     pics: Pics,
     sheet: Option<Sheet>,
@@ -68,6 +66,9 @@ struct Picker {
     error: Option<String>,
     focus_next: Option<&'static str>,
     w: f32,
+    h: f32,
+    /// The columns the tiles were laid out for.
+    cols_at: usize,
 }
 
 impl Picker {
@@ -79,7 +80,13 @@ impl Picker {
         self.cfg.picker_group == "name"
     }
 
+    /// As many columns as the window holds; before it opens, enough for
+    /// the profiles (3 to 5).
     fn cols(&self) -> usize {
+        if self.w > 0.0 {
+            let tw = self.tile().0;
+            return (((self.w - 2.0 * PAD + GAP) / (tw + GAP)).floor() as usize).max(1);
+        }
         self.targets.len().clamp(3, COLS)
     }
 
@@ -184,15 +191,6 @@ impl Picker {
         }
     }
 
-    /// The "remember" choices: just once, this site, this app.
-    fn remember_labels(&self) -> Vec<String> {
-        let mut v = vec!["Just this link".to_string(), site_of(&self.host)];
-        if let Some(app) = &self.source {
-            v.push(crate::router::app_label(app));
-        }
-        v
-    }
-
     /// Add `rule` first (the newest choice wins), replacing one just like it.
     fn add_rule(&mut self, rule: Rule) {
         let mut cfg = config::load();
@@ -212,14 +210,6 @@ impl Picker {
         match crate::launch::open(&target, &self.url) {
             Ok(()) => {
                 config::remember_last(&target.id, self.source.as_deref());
-                let rule = match (self.remember, &self.source) {
-                    (1, _) => Some((RuleKind::Domain, site_of(&self.host))),
-                    (2, Some(app)) => Some((RuleKind::Source, crate::router::app_name(app))),
-                    _ => None,
-                };
-                if let Some((kind, pattern)) = rule {
-                    self.add_rule(Rule { kind, pattern, target: target.id.clone(), enabled: true });
-                }
                 self.chosen = Some(t);
             }
             Err(e) => self.error = Some(e),
@@ -265,6 +255,16 @@ impl Page for Picker {
     fn paint(&mut self, ui: &mut Ui, (w, h): (f32, f32)) {
         let tok = compact(ui);
         self.w = w;
+        self.h = h;
+        // The window was resized: the grid follows.
+        self.view_h = (h - HEAD_H - 8.0 - FOOT_H).max(40.0);
+        if self.cols() != self.cols_at {
+            self.cols_at = self.cols();
+            self.layout();
+            let s = self.sel;
+            self.select(s);
+        }
+        self.scroll = self.scroll.clamp(0.0, (self.content_h - self.view_h).max(0.0));
         if let Some(id) = self.focus_next.take() {
             ui.focus.focus(id);
         }
@@ -275,7 +275,7 @@ impl Page for Picker {
             ui.text_at(12.5, "No browsers found. Add one in Settings.", ui.px(PAD), ui.px(HEAD_H + 20.0), tok.tx2, false);
         }
 
-        // Keys: arrows, 1–9; Enter and Esc come back through `after`.
+        // Keys: arrows, 1–9, Ctrl+C; Enter and Esc come back through `after`.
         if self.sheet.is_none() {
             for ev in &ui.input.keys.clone() {
                 match *ev {
@@ -288,6 +288,11 @@ impl Page for Picker {
                         key::END => self.select(usize::MAX),
                         _ => {}
                     },
+                    // Ctrl+C (Cmd+C): copy the link.
+                    KeyIn::Key { vk: 0x43, mods } if mods.ctrl && !mods.alt => {
+                        let _ = crate::clip::set_text(&self.url);
+                        self.copied = Some(Instant::now());
+                    }
                     KeyIn::Text(c @ '1'..='9') => {
                         let n = c as usize - '1' as usize;
                         if let Some(&t) = self.order.get(n) {
@@ -367,23 +372,57 @@ impl Page for Picker {
         let below = HEAD_H + self.view_h;
         fill_rect(ui, FRect { x: 0.0, y: below, w, h: h - below }, tok.win);
         fill_rect(ui, FRect { x: 0.0, y: 0.0, w, h: HEAD_H - 4.0 }, tok.win);
-        // The link, and the grouping at the right.
+        // One line: the app's icon and name, the link (its host stronger),
+        // and the grouping at the right.
         let gl: Vec<&str> = GROUPS.iter().map(|g| g.1).collect();
         let gw = ui.seg_width(&gl);
-        let text_w = inner - gw - 16.0;
-        let from = match &self.source {
-            Some(app) => format!("Link from {}", crate::router::app_label(app)),
-            None => "Open link".to_string(),
+        let cy = PAD + CTL / 2.0 - 4.0;
+        let mut x = PAD;
+        let end = w - PAD - gw - 16.0;
+        let d = 20.0;
+        let px = ui.px(d) as u32;
+        let app_img = self.source.as_deref().and_then(|a| self.pics.app(a, px)).cloned();
+        match app_img {
+            Some(img) => blit(ui, &img, ui.px(x), ui.px(cy - d / 2.0), false),
+            None => {
+                let s = ui.px(18.0);
+                let (ix, iy) = (ui.px(x + 1.0), ui.px(cy) - s / 2.0);
+                crate::icon_path::draw_icon(&mut ui.fb, "link", ix, iy, s, tok.tx2);
+            }
+        }
+        x += d + 8.0;
+        if let Some(app) = &self.source {
+            let mut name = crate::router::app_label(app);
+            // Linux gives the program's file name: "thunderbird" → "Thunderbird".
+            if !name.chars().any(char::is_uppercase)
+                && let Some(c) = name.chars().next()
+            {
+                name = c.to_uppercase().chain(name.chars().skip(1)).collect();
+            }
+            let name = ui.fit_text(12.5, &name, ((end - x) * 0.4).max(40.0));
+            let (nx, ny) = (ui.px(x), ui.px(cy));
+            ui.text_at(12.5, &name, nx, ny, tok.tx2, false);
+            x += ui.text_w(12.5, &name) + 6.0;
+            let (dx, dy) = (ui.px(x), ui.px(cy));
+            ui.text_at(12.5, "\u{00b7}", dx, dy, tok.tx3, false);
+            x += ui.text_w(12.5, "\u{00b7}") + 6.0;
+        }
+        let bare = self.url.split_once("://").map_or(self.url.as_str(), |(_, r)| r);
+        let (host, rest) = match bare.find('/') {
+            Some(i) if !self.host.is_empty() => bare.split_at(i),
+            _ => (bare, ""),
         };
-        let from = ui.fit_text(11.5, &from, text_w);
-        ui.text_at(11.5, &from, ui.px(PAD), ui.px(PAD + 6.0), tok.tx2, false);
-        let host = if self.host.is_empty() { self.url.clone() } else { self.host.clone() };
-        let host = ui.fit_text(16.0, &host, text_w);
-        ui.text_at(16.0, &host, ui.px(PAD), ui.px(PAD + 29.0), tok.tx, true);
-        let url = ui.fit_text(11.0, &self.url, inner);
-        ui.text_at(11.0, &url, ui.px(PAD), ui.px(PAD + 52.0), tok.tx3, false);
+        let host = ui.fit_text(12.5, host, (end - x).max(20.0));
+        let (hx, hy) = (ui.px(x), ui.px(cy));
+        ui.text_at(12.5, &host, hx, hy, tok.tx, true);
+        x += ui.text_w(12.5, &host) + 0.5;
+        if !rest.is_empty() && end - x > 24.0 {
+            let rest = ui.fit_text(12.5, rest, end - x);
+            let (rx, ry) = (ui.px(x), ui.px(cy));
+            ui.text_at(12.5, &rest, rx, ry, tok.tx3, false);
+        }
         let mut g = GROUPS.iter().position(|g| g.0 == self.cfg.picker_group).unwrap_or(0);
-        ui.area(FRect { x: w - PAD - gw, y: PAD - 4.0, w: gw, h: CTL }, |ui| {
+        ui.area(FRect { x: w - PAD - gw, y: cy - CTL / 2.0, w: gw, h: CTL }, |ui| {
             ui.seg("group", &gl, &mut g, &tok);
         });
         if GROUPS[g].0 != self.cfg.picker_group {
@@ -401,21 +440,6 @@ impl Page for Picker {
             self.open(t);
         }
 
-        // Remember the choice.
-        let ry = below + 8.0;
-        line(ui, PAD, ry, inner, 1.0, tok.sep);
-        ui.text_at(11.5, "Remember the choice for", ui.px(PAD), ui.px(ry + 18.0), tok.tx2, false);
-        let labels = self.remember_labels();
-        let fitted: Vec<String> = {
-            let each = (inner - 6.0) / labels.len() as f32 - 22.0;
-            labels.iter().map(|l| ui.fit_text(11.5, l, each)).collect()
-        };
-        let refs: Vec<&str> = fitted.iter().map(String::as_str).collect();
-        let mut sel = self.remember;
-        ui.area(FRect { x: PAD, y: ry + 30.0, w: inner, h: 30.0 }, |ui| {
-            ui.seg("remember", &refs, &mut sel, &tok);
-        });
-        self.remember = sel;
 
         // Footer.
         let fy = h - FOOT_H;
@@ -425,12 +449,13 @@ impl Page for Picker {
         ui.area(bar, |ui| {
             ui.lay.gap = 14.0;
             ui.row(|ui| {
-                let label = if copied { "Copied" } else { "Copy link" };
-                if ui.clink("copy", label, 12.0, false, &tok) {
+                ui.lay.gap = 6.0;
+                let icon = if copied { "check" } else { "copy" };
+                if ui.width(CTL).cbutton("copy", "", Some(icon), false, &tok) {
                     let _ = crate::clip::set_text(&self.url);
                     self.copied = Some(Instant::now());
                 }
-                if ui.clink("settings", "Settings", 12.0, false, &tok) {
+                if ui.width(CTL).cbutton("settings", "", Some("set-sliders"), false, &tok) {
                     self.settings = true;
                 }
             })
@@ -638,7 +663,6 @@ impl Picker {
             self.add_rule(rule);
             self.sheet = None;
             if add_open {
-                self.remember = 0;
                 self.open(t);
             }
         }
@@ -661,8 +685,14 @@ fn window_size(cfg: &Config, p: &mut Picker) -> (u32, u32, f32) {
     p.layout();
     let cap = 3.0 * (th + GAP) + GROUP_H + th * 0.4;
     let view_h = tallest.clamp(th, cap);
-    let h = HEAD_H + view_h + 8.0 + REMEMBER_H + FOOT_H;
+    let h = HEAD_H + view_h + 8.0 + FOOT_H;
     (w.round() as u32, h.round() as u32, view_h)
+}
+
+/// The smallest picker: one row of tiles beside the header's controls.
+fn min_size(cfg: &Config) -> (u32, u32) {
+    let (_, th, _) = tile_of(&cfg.picker_size);
+    (420, (HEAD_H + th + 8.0 + FOOT_H).round() as u32)
 }
 
 /// Show the picker for `url` (opened from `source`) until a profile is
@@ -686,7 +716,6 @@ pub fn run(url: String, source: Option<String>) {
         sel: 0,
         scroll: 0.0,
         view_h: 0.0,
-        remember: 0,
         th: crate::theme::resolve(&cfg),
         pics: Pics::default(),
         sheet: None,
@@ -697,12 +726,25 @@ pub fn run(url: String, source: Option<String>) {
         error: None,
         focus_next: None,
         w: 0.0,
+        h: 0.0,
+        cols_at: 0,
     };
     let (w, h, view_h) = window_size(&cfg, &mut p);
     p.view_h = view_h;
+    p.cols_at = p.cols();
+    // The size the user dragged it to last time.
+    let min = min_size(&cfg);
+    let mut st = config::load_state();
+    let (w, h) = st.picker_window.map_or((w, h), |(sw, sh)| (sw.max(min.0), sh.max(min.1)));
     let start = last.and_then(|id| p.targets.iter().position(|t| t.id == id)).and_then(|t| p.order.iter().position(|&o| o == t));
     p.select(start.unwrap_or(0));
-    run_page(&mut p, "Open with", w, h, true);
+    run_page(&mut p, "Open with", w, h, true, Some(min));
+    let now = (p.w.round() as u32, p.h.round() as u32);
+    if p.w > 0.0 && now != (w, h) {
+        st = config::load_state();
+        st.picker_window = Some(now);
+        let _ = config::save_state(&st);
+    }
     if p.settings {
         crate::platform::spawn_self(&["--settings"]);
     }

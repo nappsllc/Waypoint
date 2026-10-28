@@ -46,6 +46,7 @@ struct Host<'p, P: Page> {
     out: PixBuf,
     closing: bool,
     sized_for: f32,
+    resizable: bool,
 }
 
 impl<P: Page> Host<'_, P> {
@@ -101,6 +102,11 @@ impl<P: Page> Driver for Host<'_, P> {
         match ev {
             Ev::Resize(w, h) => {
                 self.canvas = PixBuf::new(w.max(1), h.max(1));
+                // A dragged size is the size to keep across a DPI change.
+                if self.resizable && self.sized_for > 0.0 && (wind::scale(self.hwnd) - self.sized_for).abs() < 1e-3 {
+                    let k = self.sized_for;
+                    self.size = (((w as f32) / k).round() as u32, ((h as f32) / k).round() as u32);
+                }
                 self.render();
             }
             Ev::Close => self.closing = true,
@@ -150,8 +156,9 @@ impl<P: Page> Driver for Host<'_, P> {
 }
 
 /// Run `page` in a `w`×`h` (logical px) window until it closes; `front`
-/// keeps it above other windows (the picker).
-fn run_page(page: &mut impl Page, title: &str, w: u32, h: u32, front: bool) {
+/// keeps it above other windows (the picker); `min` makes it resizable
+/// down to that size.
+fn run_page(page: &mut impl Page, title: &str, w: u32, h: u32, front: bool, min: Option<(u32, u32)>) {
     let mut host = Host {
         page,
         hwnd: Hwnd::default(),
@@ -163,8 +170,9 @@ fn run_page(page: &mut impl Page, title: &str, w: u32, h: u32, front: bool) {
         out: PixBuf::default(),
         closing: false,
         sized_for: 0.0,
+        resizable: min.is_some(),
     };
-    let spec = WindowSpec { title: title.into(), w, h, resizable: false, min: (w, h), controls: Controls::Close };
+    let spec = WindowSpec { title: title.into(), w, h, resizable: min.is_some(), min: min.unwrap_or((w, h)), controls: Controls::Close };
     if let Err(e) = wind::run_window(spec, &mut host) {
         eprintln!("waypoint: {e:#}");
     }
@@ -268,6 +276,12 @@ impl Pics {
             .entry(key)
             .or_insert_with(|| crate::appicon::browser(t, px * 2).map(|i| crate::appicon::resample(&i, px)))
             .as_ref()
+    }
+
+    /// The icon of the app the link came from.
+    fn app(&mut self, name: &str, px: u32) -> Option<&Img> {
+        let key = format!("a{px}:{name}");
+        self.cache.entry(key).or_insert_with(|| crate::appicon::app(name, px * 2).map(|i| crate::appicon::resample(&i, px))).as_ref()
     }
 
     fn picture(&mut self, t: &Target, px: u32) -> Option<&Img> {

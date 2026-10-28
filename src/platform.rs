@@ -5,6 +5,22 @@ use std::path::{Path, PathBuf};
 
 pub const APP_NAME: &str = "Waypoint";
 
+/// The program file of the app found by `source_app` (Windows, Linux),
+/// for its icon in the picker.
+static SOURCE_PATH: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn source_path() -> Option<PathBuf> {
+    SOURCE_PATH.lock().ok()?.clone()
+}
+
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn set_source_path(p: PathBuf) {
+    if let Ok(mut g) = SOURCE_PATH.lock() {
+        *g = Some(p);
+    }
+}
+
 /// Best-effort name of the app the link came from (e.g. "Kiro", "Slack").
 #[cfg(windows)]
 pub fn source_app() -> Option<String> {
@@ -36,8 +52,9 @@ pub fn source_app() -> Option<String> {
         if ok == 0 {
             return None;
         }
-        let path = String::from_utf16_lossy(&buf[..len as usize]);
-        let stem = Path::new(&path).file_stem()?.to_string_lossy().to_string();
+        let path = PathBuf::from(String::from_utf16_lossy(&buf[..len as usize]));
+        let stem = path.file_stem()?.to_string_lossy().to_string();
+        set_source_path(path);
         Some(stem)
     }
 }
@@ -74,8 +91,9 @@ pub fn source_app() -> Option<String> {
             return None;
         }
         pid = ppid;
-        let name = std::fs::read_link(format!("/proc/{pid}/exe"))
-            .ok()
+        let exe = std::fs::read_link(format!("/proc/{pid}/exe")).ok();
+        let name = exe
+            .as_ref()
             .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
             .or_else(|| std::fs::read_to_string(format!("/proc/{pid}/comm")).ok())?;
         let name = name.trim().trim_end_matches(" (deleted)").to_string();
@@ -83,6 +101,9 @@ pub fn source_app() -> Option<String> {
             return None;
         }
         if !SKIP.contains(&name.as_str()) {
+            if let Some(exe) = exe {
+                set_source_path(exe);
+            }
             return Some(name);
         }
     }

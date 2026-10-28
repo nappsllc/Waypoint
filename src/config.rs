@@ -138,6 +138,8 @@ pub struct State {
     pub previous_default: Option<String>,
     /// The first-run welcome was shown (finished or skipped).
     pub welcomed: bool,
+    /// The picker's size as the user last dragged it (logical px).
+    pub picker_window: Option<(u32, u32)>,
 }
 
 #[derive(Clone, Debug)]
@@ -309,7 +311,13 @@ impl State {
         let last = self.last.as_ref().map_or(Value::Null, |l| {
             obj(vec![("target", l.target.as_str().into()), ("source", l.source.clone().into()), ("at", l.at.into())])
         });
-        obj(vec![("last", last), ("previousDefault", self.previous_default.clone().into()), ("welcomed", self.welcomed.into())])
+        let win = self.picker_window.map_or(Value::Null, |(w, h)| obj(vec![("w", u64::from(w).into()), ("h", u64::from(h).into())]));
+        obj(vec![
+            ("last", last),
+            ("previousDefault", self.previous_default.clone().into()),
+            ("welcomed", self.welcomed.into()),
+            ("pickerWindow", win),
+        ])
     }
 
     fn from_json(v: &Value) -> State {
@@ -324,6 +332,10 @@ impl State {
             last,
             previous_default: str_of(v, "previousDefault"),
             welcomed: v.get("welcomed").and_then(Value::as_bool).unwrap_or(false),
+            picker_window: v.get("pickerWindow").and_then(|p| {
+                let n = |k: &str| u32::try_from(p.get(k)?.as_i64()?).ok();
+                Some((n("w")?, n("h")?))
+            }),
         }
     }
 }

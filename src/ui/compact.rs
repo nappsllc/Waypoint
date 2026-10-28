@@ -386,8 +386,14 @@ impl Ui<'_> {
         if shown != label {
             super::preview::note_cut(label);
         }
-        let content = self.px(self.text_w(size, &shown) + if icon.is_some() { 22.0 } else { 0.0 });
-        let mut x = (b.x + (b.w - content) / 2.0).max(b.x + self.px(8.0)).round();
+        let icon_w = match (icon.is_some(), shown.is_empty()) {
+            (false, _) => 0.0,
+            (true, true) => 16.0,
+            (true, false) => 22.0,
+        };
+        let content = self.px(self.text_w(size, &shown) + icon_w);
+        let edge = if shown.is_empty() { 0.0 } else { 8.0 };
+        let mut x = (b.x + (b.w - content) / 2.0).max(b.x + self.px(edge)).round();
         if let Some(name) = icon {
             let s = self.px(16.0);
             draw_icon(&mut self.fb, name, x, cy - s / 2.0, s, fg.fade(k));
