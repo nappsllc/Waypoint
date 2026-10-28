@@ -266,50 +266,17 @@ impl Pics {
         let key = format!("b{px}:{}", t.launch.app_bundle.as_deref().unwrap_or(&t.launch.exe).display());
         self.cache
             .entry(key)
-            .or_insert_with(|| crate::appicon::browser(t, px * 2).map(|i| resample(&i, px)))
+            .or_insert_with(|| crate::appicon::browser(t, px * 2).map(|i| crate::appicon::resample(&i, px)))
             .as_ref()
     }
 
     fn picture(&mut self, t: &Target, px: u32) -> Option<&Img> {
         let path = t.picture.as_ref()?;
         let key = format!("p{px}:{}", path.display());
-        self.cache.entry(key).or_insert_with(|| crate::appicon::png(path).map(|i| resample(&i, px))).as_ref()
+        self.cache.entry(key).or_insert_with(|| crate::appicon::png(path).map(|i| crate::appicon::resample(&i, px))).as_ref()
     }
 }
 
-/// `img` scaled to `px` square (box filter on premultiplied colour).
-fn resample(img: &Img, px: u32) -> Img {
-    let (sw, sh) = (img.w as f32, img.h as f32);
-    let mut out = vec![0u8; (px * px * 4) as usize];
-    let (fx, fy) = (sw / px as f32, sh / px as f32);
-    for y in 0..px {
-        let (y0, y1) = ((y as f32 * fy) as u32, (((y + 1) as f32 * fy).ceil() as u32).clamp(1, img.h));
-        for x in 0..px {
-            let (x0, x1) = ((x as f32 * fx) as u32, (((x + 1) as f32 * fx).ceil() as u32).clamp(1, img.w));
-            let mut acc = [0u32; 4];
-            let mut n = 0u32;
-            for sy in y0.min(y1 - 1)..y1 {
-                for sx in x0.min(x1 - 1)..x1 {
-                    let i = ((sy * img.w + sx) * 4) as usize;
-                    let a = img.rgba[i + 3] as u32;
-                    acc[0] += img.rgba[i] as u32 * a;
-                    acc[1] += img.rgba[i + 1] as u32 * a;
-                    acc[2] += img.rgba[i + 2] as u32 * a;
-                    acc[3] += a;
-                    n += 1;
-                }
-            }
-            let o = ((y * px + x) * 4) as usize;
-            if let Some(q) = std::num::NonZeroU32::new(acc[3]) {
-                for c in 0..3 {
-                    out[o + c] = (acc[c] / q).min(255) as u8;
-                }
-                out[o + 3] = (acc[3] / n.max(1)).min(255) as u8;
-            }
-        }
-    }
-    Img { w: px, h: px, rgba: out }
-}
 
 /// Draw `img` with its top-left at physical (x, y); `round` clips it to
 /// the inscribed circle (anti-aliased).

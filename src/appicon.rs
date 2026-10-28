@@ -21,6 +21,40 @@ impl Img {
     }
 }
 
+/// `img` scaled to `px` square (box filter on premultiplied colour).
+pub fn resample(img: &Img, px: u32) -> Img {
+    let (sw, sh) = (img.w as f32, img.h as f32);
+    let mut out = vec![0u8; (px * px * 4) as usize];
+    let (fx, fy) = (sw / px as f32, sh / px as f32);
+    for y in 0..px {
+        let (y0, y1) = ((y as f32 * fy) as u32, (((y + 1) as f32 * fy).ceil() as u32).clamp(1, img.h));
+        for x in 0..px {
+            let (x0, x1) = ((x as f32 * fx) as u32, (((x + 1) as f32 * fx).ceil() as u32).clamp(1, img.w));
+            let mut acc = [0u32; 4];
+            let mut n = 0u32;
+            for sy in y0.min(y1 - 1)..y1 {
+                for sx in x0.min(x1 - 1)..x1 {
+                    let i = ((sy * img.w + sx) * 4) as usize;
+                    let a = img.rgba[i + 3] as u32;
+                    acc[0] += img.rgba[i] as u32 * a;
+                    acc[1] += img.rgba[i + 1] as u32 * a;
+                    acc[2] += img.rgba[i + 2] as u32 * a;
+                    acc[3] += a;
+                    n += 1;
+                }
+            }
+            let o = ((y * px + x) * 4) as usize;
+            if let Some(q) = std::num::NonZeroU32::new(acc[3]) {
+                for c in 0..3 {
+                    out[o + c] = (acc[c] / q).min(255) as u8;
+                }
+                out[o + 3] = (acc[3] / n.max(1)).min(255) as u8;
+            }
+        }
+    }
+    Img { w: px, h: px, rgba: out }
+}
+
 /// A PNG file as RGBA.
 pub fn png(path: &Path) -> Option<Img> {
     let bytes = std::fs::read(path).ok()?;

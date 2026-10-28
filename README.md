@@ -130,7 +130,7 @@ name, `*` allowed).
 
 ## Build
 
-Rust 1.88 or newer.
+Rust 1.89 or newer.
 
 ```
 cargo build --release

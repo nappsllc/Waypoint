@@ -137,8 +137,25 @@ mod imp {
         }
         Err(anyhow!("no clipboard tool (install wl-clipboard or xclip)"))
     }
+
+    /// The clipboard's text, through the same tools.
+    pub fn text() -> Option<String> {
+        let tools: [(&str, &[&str]); 3] = [
+            ("wl-paste", &["--no-newline"]),
+            ("xclip", &["-selection", "clipboard", "-o"]),
+            ("xsel", &["--clipboard", "--output"]),
+        ];
+        for (cmd, args) in tools {
+            if cmd == "wl-paste" && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+                continue;
+            }
+            let Ok(out) = Command::new(cmd).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output() else { continue };
+            if out.status.success() {
+                return String::from_utf8(out.stdout).ok();
+            }
+        }
+        None
+    }
 }
 
-pub use imp::set_text;
-#[cfg(not(target_os = "linux"))]
-pub use imp::text;
+pub use imp::{set_text, text};

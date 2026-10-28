@@ -13,9 +13,22 @@ mod mac;
 mod platform;
 mod regex;
 mod router;
+mod tray;
+#[cfg(target_os = "linux")]
+mod tray_linux;
+#[cfg(target_os = "macos")]
+mod tray_macos;
+#[cfg(windows)]
+mod tray_win;
 mod views;
 #[cfg(windows)]
 mod win32;
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+mod dbus;
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+mod sni;
 
 // The window and drawing kit, from Rustshot.
 // (It carries more than these windows use.)
@@ -77,6 +90,7 @@ Usage:
   waypoint --pick <url> [--source <app>]   always show the picker
   waypoint --settings     open settings (the welcome the first time)
   waypoint --welcome      show the welcome again
+  waypoint --tray         keep an icon in the tray (when Keep in tray is on)
   waypoint --register     make Waypoint the default browser
   waypoint --unregister   stop being the default browser
   waypoint --register --quiet   (Windows) list Waypoint as a browser, open nothing
@@ -137,6 +151,10 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        return;
+    }
+    if flag("--tray") {
+        tray::run();
         return;
     }
     if flag("--welcome") {

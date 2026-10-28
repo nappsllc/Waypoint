@@ -112,6 +112,24 @@ pub fn run_agent() {
     }
 }
 
+/// `--tray`: the link agent with a menu-bar icon. It stays (links skip the
+/// start-up) until the setting is turned off.
+pub fn run_tray() {
+    unsafe {
+        let app: *mut c_void = msg0(objc_cls(c"NSApplication"), objc_sel(c"sharedApplication"));
+        let _: i8 = msg1(app, objc_sel(c"setActivationPolicy:"), 1isize);
+        install_handler();
+        crate::tray_macos::create();
+        std::thread::spawn(|| loop {
+            std::thread::sleep(crate::tray::POLL);
+            if !crate::tray::wanted() {
+                std::process::exit(0);
+            }
+        });
+        let _: () = msg0(app, objc_sel(c"run"));
+    }
+}
+
 /// Floating level + activate, so the picker shows up on top with focus.
 pub fn float_window(nswindow: *mut c_void) {
     if nswindow.is_null() {

@@ -26,6 +26,12 @@ const DEL_W: f32 = 28.0;
 /// Saved this long after the last change.
 const SAVE_AFTER: Duration = Duration::from_millis(400);
 
+#[cfg(windows)]
+const TRAY_HELP: &str = "An icon in the notification area from sign-in on, for Settings and links on the clipboard. Off, Waypoint only runs while a window is open.";
+#[cfg(target_os = "macos")]
+const TRAY_HELP: &str = "An icon in the menu bar from login on, for Settings and links on the clipboard; links open a little faster. Off, Waypoint only runs while a window is open.";
+#[cfg(all(unix, not(target_os = "macos")))]
+const TRAY_HELP: &str = "An icon in the panel from login on, for Settings and links on the clipboard. Needs a tray (on GNOME, the AppIndicator extension). Off, Waypoint only runs while a window is open.";
 const SIZES: [(&str, &str); 3] = [("small", "Small"), ("medium", "Medium"), ("large", "Large")];
 const ORDERS: [(&str, &str); 2] = [("browser", "By browser"), ("name", "A\u{2013}Z")];
 const MINUTES: [(u64, &str); 4] = [(1, "1 min"), (5, "5 min"), (15, "15 min"), (60, "1 hour")];
@@ -104,6 +110,11 @@ impl Settings {
         match config::save(&self.cfg) {
             Ok(()) => self.saved = now,
             Err(e) => return self.say(format!("Could not save: {e}"), true),
+        }
+        if before.keep_in_tray != self.cfg.keep_in_tray
+            && let Err(e) = crate::tray::apply(self.cfg.keep_in_tray)
+        {
+            self.say(e, true);
         }
         if before.theme != self.cfg.theme || before.accent != self.cfg.accent {
             self.th = crate::theme::resolve(&self.cfg);
@@ -494,6 +505,11 @@ impl Settings {
             ui.seg("picker_group", &labels, &mut o, tok);
         });
         self.cfg.picker_group = ORDERS[o.min(ORDERS.len() - 1)].0.into();
+
+        sec(ui, tok, "Tray");
+        srow(ui, tok, "Keep in tray", Some(TRAY_HELP), |ui| {
+            ui.switch("keep_in_tray", &mut self.cfg.keep_in_tray, tok);
+        });
 
         sec(ui, tok, "Profiles");
         note(ui, tok, "Turn a profile off to leave it out of the picker. Rules can still send links to it.");
