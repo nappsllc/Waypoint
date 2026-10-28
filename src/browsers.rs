@@ -306,7 +306,7 @@ fn windows_registry_browsers(out: &mut Vec<Target>) {
             let exe = first_token(&cmd);
             let lower = exe.to_lowercase();
             let known = out.iter().any(|t| t.launch.exe.to_string_lossy().to_lowercase() == lower);
-            if known || me.as_deref() == Some(lower.as_str()) || !Path::new(&exe).exists() {
+            if known || me.as_deref() == Some(lower.as_str()) || is_us(&name, &exe) || !Path::new(&exe).exists() {
                 continue;
             }
             let display: String = key.get_value("").unwrap_or_else(|_| name.clone());
@@ -326,6 +326,14 @@ fn windows_registry_browsers(out: &mut Vec<Target>) {
             });
         }
     }
+}
+
+/// Waypoint's own registration (from this copy or any other, under its
+/// old name too): picking it would only bring the link back here.
+#[cfg(windows)]
+fn is_us(key: &str, exe: &str) -> bool {
+    let stem = Path::new(exe).file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    [key.to_lowercase(), stem].iter().any(|n| n == "waypoint" || n == "browserprofiler")
 }
 
 #[cfg(windows)]
