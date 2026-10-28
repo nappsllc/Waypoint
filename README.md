@@ -62,6 +62,9 @@ Measured on release builds.
   profile's picture on its corner, the profile's name and its e-mail. You
   can group them by browser or list them A to Z, use the mouse or the
   keyboard, and resize the window.
+- **Shift for the picker, any time.** Hold **Shift** while you click a
+  link and the picker opens even when a rule matches, for example to sign
+  in with your other account just this once.
 - **Add a rule on the spot.** *Add rule…* in the picker builds one from
   the link you're opening.
 - **Sign-ins stay together.** A rule can route every link its app opens
