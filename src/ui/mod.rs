@@ -377,6 +377,8 @@ pub struct Ui<'a> {
     pub radius: f32,
     /// An icon drawn at the left inside the next text field (taken by it).
     pub field_icon: Option<&'static str>,
+    /// Muted text the next text field shows while it is empty (taken by it).
+    pub placeholder: Option<&'static str>,
     /// The next text field is a secret (taken by it): dots for its
     /// characters, no copy or cut.
     pub masked: bool,
@@ -442,6 +444,7 @@ impl<'a> Ui<'a> {
             radius: 8.0,
             ctl_h: layout::H,
             field_icon: None,
+            placeholder: None,
             masked: false,
             field_fill: None,
             frameless: false,

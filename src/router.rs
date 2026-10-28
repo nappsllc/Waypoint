@@ -126,7 +126,9 @@ pub fn unwrap(url: &str) -> String {
         } else {
             break;
         };
-        let Some(inner) = params.iter().find_map(|p| query_param(&current, p)) else { break };
+        let Some(inner) = params.iter().find_map(|p| query_param(&current, p)) else {
+            break;
+        };
         if !(inner.starts_with("http://") || inner.starts_with("https://")) {
             break;
         }
@@ -136,7 +138,9 @@ pub fn unwrap(url: &str) -> String {
 }
 
 pub fn host_of(url: &str) -> String {
-    let Some((_, rest)) = url.split_once("://") else { return String::new() };
+    let Some((_, rest)) = url.split_once("://") else {
+        return String::new();
+    };
     let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
     let hostport = authority.rsplit_once('@').map(|(_, h)| h).unwrap_or(authority);
     let host = if let Some(v6) = hostport.strip_prefix('[') {
@@ -314,26 +318,26 @@ pub fn decide(
     if let Some(rule) = following(cfg, state, source, now)
         && let Some(last) = state.last.as_ref().filter(|l| exists(&l.target))
     {
-        let reason = format!("Right after {} \u{201c}{}\u{201d}", rule.kind.label(), rule.pattern);
+        let reason = tr!("route.after", kind = rule.kind.label(), pattern = rule.pattern);
         let (follow, rule_key) = routing(rule);
         return Decision { url, target: Some(last.target.clone()), reason, follow, rule: rule_key };
     }
 
     for (i, rule) in in_order(cfg) {
         if rule.enabled && exists(&rule.target) && rule_matches(rule, &url, &host, source) {
-            let reason = format!("Rule {}: {} \u{201c}{}\u{201d}", i + 1, rule.kind.label(), rule.pattern);
+            let reason = tr!("route.rule", n = i + 1, kind = rule.kind.label(), pattern = rule.pattern);
             let (follow, rule_key) = routing(rule);
             return Decision { url, target: Some(rule.target.clone()), reason, follow, rule: rule_key };
         }
     }
 
     if let Some(t) = cfg.default_target.as_deref().filter(|t| exists(t)) {
-        return Decision { url, target: Some(t.to_string()), reason: "Default".into(), ..Default::default() };
+        return Decision { url, target: Some(t.to_string()), reason: tr!("route.default").into(), ..Default::default() };
     }
     if known.len() == 1 {
-        return Decision { url, target: Some(known[0].clone()), reason: "Only browser".into(), ..Default::default() };
+        return Decision { url, target: Some(known[0].clone()), reason: tr!("route.only_browser").into(), ..Default::default() };
     }
-    Decision { url, target: None, reason: "No rule matched: ask".into(), ..Default::default() }
+    Decision { url, target: None, reason: tr!("route.ask").into(), ..Default::default() }
 }
 
 #[cfg(test)]

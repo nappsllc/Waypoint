@@ -30,11 +30,11 @@ pub enum MenuItem {
 impl MenuItem {
     pub fn label(self) -> &'static str {
         match self {
-            MenuItem::OpenClipboard(_) => "Open link from clipboard",
-            MenuItem::Settings => "Settings…",
-            MenuItem::Update => "Update available…",
+            MenuItem::OpenClipboard(_) => tr!("tray.open_clipboard"),
+            MenuItem::Settings => tr!("tray.settings"),
+            MenuItem::Update => tr!("tray.update"),
             MenuItem::Separator => "",
-            MenuItem::Quit => "Quit Waypoint",
+            MenuItem::Quit => tr!("tray.quit"),
         }
     }
 
@@ -148,10 +148,14 @@ pub fn quitting() -> bool {
 }
 
 /// The icon should stay: not quit from its menu, and the setting is on.
-/// (Looked at every few seconds, so the daily update check rides on it.)
+/// (Looked at every few seconds, so the daily update check and a new
+/// language for the menu ride on it.)
 pub fn wanted() -> bool {
-    let on = !QUIT.load(Ordering::SeqCst) && crate::config::load().keep_in_tray && !replaced();
+    let cfg = crate::config::load();
+    let on = !QUIT.load(Ordering::SeqCst) && cfg.keep_in_tray && !replaced();
     if on {
+        crate::i18n::set_language(&cfg.language);
+        crate::i18n::fetch_wanted(false);
         crate::update::check_if_due();
     }
     on
@@ -168,7 +172,9 @@ fn exe_stamp() -> Option<(std::path::PathBuf, std::time::SystemTime)> {
 
 /// An update put a new program in place: the icon starts it and leaves.
 fn replaced() -> bool {
-    let Some(Some((exe, t))) = STARTED_AS.get() else { return false };
+    let Some(Some((exe, t))) = STARTED_AS.get() else {
+        return false;
+    };
     std::fs::metadata(exe).and_then(|m| m.modified()).is_ok_and(|now| now != *t)
 }
 
@@ -202,7 +208,9 @@ pub fn run() {
     if !wanted() {
         return;
     }
-    let Some(lock) = single_instance() else { return };
+    let Some(lock) = single_instance() else {
+        return;
+    };
     STARTED_AS.get_or_init(exe_stamp);
     #[cfg(windows)]
     crate::tray_win::run();
@@ -229,14 +237,14 @@ pub mod autostart {
 
     /// What the login item starts.
     fn exe() -> Result<PathBuf, String> {
-        std::env::current_exe().map_err(|e| format!("Could not find Waypoint's own path: {e}"))
+        std::env::current_exe().map_err(|e| tr!("tray.err.own_path", error = e))
     }
 
     #[cfg(windows)]
     pub fn set(on: bool) -> Result<(), String> {
         use crate::win32::reg::{HKEY_CURRENT_USER, RegKey};
         const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-        let e = |e: std::io::Error| format!("Could not change the login item: {e}");
+        let e = |e: std::io::Error| tr!("tray.err.login_item", error = e);
         let (k, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN).map_err(e)?;
         if on {
             k.set_value("Waypoint", &format!("\"{}\" --tray", exe()?.display())).map_err(e)
@@ -250,17 +258,17 @@ pub mod autostart {
 
     #[cfg(not(windows))]
     pub fn set(on: bool) -> Result<(), String> {
-        let path = file().ok_or("No home folder for the login item")?;
+        let path = file().ok_or(tr!("tray.err.no_home"))?;
         if !on {
             return match std::fs::remove_file(&path) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("Could not remove {}: {e}", path.display())),
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(tr!("tray.err.remove", path = path.display(), error = e)),
                 _ => Ok(()),
             };
         }
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        std::fs::write(&path, contents(&exe()?)).map_err(|e| format!("Could not write {}: {e}", path.display()))
+        std::fs::write(&path, contents(&exe()?)).map_err(|e| tr!("tray.err.write", path = path.display(), error = e))
     }
 
     #[cfg(target_os = "macos")]

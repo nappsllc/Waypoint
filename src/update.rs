@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const LATEST_API: &str = "https://api.github.com/repos/nappsllc/waypoint/releases/latest";
 pub const RELEASES_PAGE: &str = "https://github.com/nappsllc/waypoint/releases/latest";
-const DOWNLOAD_PREFIX: &str = "https://github.com/nappsllc/waypoint/releases/download/";
+pub(crate) const DOWNLOAD_PREFIX: &str = "https://github.com/nappsllc/waypoint/releases/download/";
 const USER_AGENT: &str = concat!("waypoint/", env!("CARGO_PKG_VERSION"));
 const SUMS: &str = "SHA256SUMS";
 /// Larger than any Waypoint download will ever be.
@@ -73,7 +73,9 @@ impl Kind {
         if cfg!(test) {
             return Kind::Manual;
         }
-        let Ok(exe) = std::env::current_exe() else { return Kind::Manual };
+        let Ok(exe) = std::env::current_exe() else {
+            return Kind::Manual;
+        };
         #[cfg(windows)]
         {
             if crate::win32::package_aumid().is_some() {
@@ -218,10 +220,7 @@ fn curl() -> Command {
 const HTTPS_ONLY: [&str; 7] = ["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "5"];
 
 fn run(mut c: Command) -> Result<Vec<u8>, String> {
-    let out = c
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("Could not run curl ({e}). Install curl, or download the update from the releases page."))?;
+    let out = c.stdin(Stdio::null()).output().map_err(|e| tr!("update.err.curl", error = e))?;
     if out.status.success() {
         return Ok(out.stdout);
     }
@@ -237,9 +236,9 @@ fn get(url: &str) -> Result<Vec<u8>, String> {
     run(c)
 }
 
-fn download(url: &str, dest: &Path) -> Result<(), String> {
+pub(crate) fn download(url: &str, dest: &Path) -> Result<(), String> {
     if !safe_asset_url(url) {
-        return Err("Refusing a download from an unexpected address".into());
+        return Err(tr!("update.err.address").into());
     }
     let mut c = curl();
     c.args(HTTPS_ONLY).args(["--max-time", "900", "--speed-limit", "1024", "--speed-time", "30", "-A", USER_AGENT]);
@@ -258,7 +257,7 @@ pub fn latest() -> Result<Option<Release>, String> {
     match get(LATEST_API) {
         Ok(body) => Ok(parse_latest(&String::from_utf8_lossy(&body))),
         Err(e) if e.contains("404") => Ok(None),
-        Err(e) => Err(format!("Could not check for updates: {e}")),
+        Err(e) => Err(tr!("update.err.check", error = e)),
     }
 }
 
@@ -327,8 +326,8 @@ fn install_as(kind: Kind, rel: &Release) -> Result<Installed, String> {
         open_release_page();
         return Ok(Installed::PageOpened);
     }
-    let asset = pick(&kind, rel).ok_or_else(|| format!("Version {} has no download for this system yet", rel.version))?;
-    let sums = rel.assets.iter().find(|a| a.name == SUMS).ok_or("The release has no SHA256SUMS")?;
+    let asset = pick(&kind, rel).ok_or_else(|| tr!("update.err.no_asset", version = rel.version))?;
+    let sums = rel.assets.iter().find(|a| a.name == SUMS).ok_or(tr!("update.err.no_sums"))?;
     let dir = std::env::temp_dir().join(format!("waypoint-update-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -340,12 +339,12 @@ fn install_as(kind: Kind, rel: &Release) -> Result<Installed, String> {
             .into_iter()
             .find(|(n, _)| *n == asset.name)
             .map(|(_, h)| h)
-            .ok_or_else(|| format!("SHA256SUMS does not list {}", asset.name))?;
+            .ok_or_else(|| tr!("update.err.not_listed", name = asset.name))?;
         let file = dir.join(&asset.name);
         download(&asset.url, &file)?;
         let got = crate::sha256::file_digest(&file).map_err(|e| e.to_string())?;
         if got != want {
-            return Err(format!("{} failed its checksum; nothing was changed", asset.name));
+            return Err(tr!("update.err.checksum", name = asset.name));
         }
         apply(&kind, &file, &dir)
     })();
@@ -364,26 +363,26 @@ fn apply(kind: &Kind, file: &Path, dir: &Path) -> Result<Installed, String> {
             let inst = exe.parent().ok_or("no install folder")?;
             let old = aside(exe);
             // A running exe cannot be overwritten, but it can move.
-            std::fs::rename(exe, &old).map_err(|e| io("Could not move the running copy aside", e))?;
+            std::fs::rename(exe, &old).map_err(|e| io(tr!("update.err.move_aside"), e))?;
             let status = Command::new(file).arg("/S").arg(format!("/D={}", inst.display())).status();
             match status {
                 Ok(s) if s.success() && exe.is_file() => Ok(Installed::Restart(exe.clone())),
                 Ok(s) => {
                     let _ = std::fs::rename(&old, exe);
-                    Err(format!("The setup did not finish ({s})"))
+                    Err(tr!("update.err.setup_unfinished", status = s))
                 }
                 Err(e) => {
                     let _ = std::fs::rename(&old, exe);
-                    Err(io("Could not start the setup", e))
+                    Err(io(tr!("update.err.setup_start"), e))
                 }
             }
         }
         Kind::WinPortable(exe) => {
             let old = aside(exe);
-            std::fs::rename(exe, &old).map_err(|e| io("Could not move the running copy aside", e))?;
+            std::fs::rename(exe, &old).map_err(|e| io(tr!("update.err.move_aside"), e))?;
             if let Err(e) = std::fs::copy(file, exe) {
                 let _ = std::fs::rename(&old, exe);
-                return Err(io("Could not put the new version in place", e));
+                return Err(io(tr!("update.err.put_in_place"), e));
             }
             Ok(Installed::Restart(exe.clone()))
         }
@@ -392,16 +391,15 @@ fn apply(kind: &Kind, file: &Path, dir: &Path) -> Result<Installed, String> {
             let ok = Command::new("/usr/bin/ditto").arg("-x").arg("-k").arg(file).arg(&out).status().is_ok_and(|s| s.success());
             let new = out.join("Waypoint.app");
             if !ok || !new.join("Contents/MacOS/waypoint").is_file() {
-                return Err("The download did not hold Waypoint.app".into());
+                return Err(tr!("update.err.no_app").into());
             }
             let old = app.with_extension(format!("app.old-{}", std::process::id()));
-            std::fs::rename(app, &old).map_err(|e| io(&format!("Could not replace {}", app.display()), e))?;
-            let moved = std::fs::rename(&new, app).is_ok()
-                || Command::new("/usr/bin/ditto").arg(&new).arg(app).status().is_ok_and(|s| s.success());
+            std::fs::rename(app, &old).map_err(|e| io(&tr!("update.err.replace", path = app.display()), e))?;
+            let moved = std::fs::rename(&new, app).is_ok() || Command::new("/usr/bin/ditto").arg(&new).arg(app).status().is_ok_and(|s| s.success());
             if !moved {
                 let _ = std::fs::remove_dir_all(app);
                 let _ = std::fs::rename(&old, app);
-                return Err(format!("Could not put the new Waypoint.app in {}", app.display()));
+                return Err(tr!("update.err.put_app", path = app.display()));
             }
             let _ = std::fs::remove_dir_all(&old);
             Ok(Installed::Restart(app.join("Contents/MacOS/waypoint")))
@@ -412,9 +410,9 @@ fn apply(kind: &Kind, file: &Path, dir: &Path) -> Result<Installed, String> {
                 .ok()
                 .and_then(|rd| rd.flatten().map(|e| e.path().join("waypoint")).find(|p| p.is_file()))
                 .filter(|_| ok)
-                .ok_or("The download did not hold the waypoint binary")?;
+                .ok_or(tr!("update.err.no_binary"))?;
             let tmp = exe.with_file_name(".waypoint-new");
-            std::fs::copy(&new, &tmp).map_err(|e| io("Could not write the new version", e))?;
+            std::fs::copy(&new, &tmp).map_err(|e| io(tr!("update.err.write"), e))?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -423,7 +421,7 @@ fn apply(kind: &Kind, file: &Path, dir: &Path) -> Result<Installed, String> {
             // Renaming over a running binary is fine on Linux.
             std::fs::rename(&tmp, exe).map_err(|e| {
                 let _ = std::fs::remove_file(&tmp);
-                io("Could not put the new version in place", e)
+                io(tr!("update.err.put_in_place"), e)
             })?;
             Ok(Installed::Restart(exe.clone()))
         }

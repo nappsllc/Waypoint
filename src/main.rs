@@ -1,10 +1,16 @@
 // No console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+// UI translations: `tr!` and friends, for every module below.
+#[macro_use]
+mod i18n;
 mod anyhow;
 mod appicon;
 mod browsers;
 mod config;
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+mod dbus;
 mod dirs;
 mod json;
 mod launch;
@@ -14,6 +20,11 @@ mod platform;
 mod regex;
 mod router;
 mod sha256;
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+mod sni;
+#[cfg(test)]
+mod testenv;
 mod tray;
 #[cfg(target_os = "linux")]
 mod tray_linux;
@@ -22,25 +33,12 @@ mod tray_macos;
 #[cfg(windows)]
 mod tray_win;
 mod update;
-#[cfg(test)]
-mod testenv;
 mod views;
 #[cfg(windows)]
 mod win32;
-#[cfg(target_os = "linux")]
-#[allow(dead_code)]
-mod dbus;
-#[cfg(target_os = "linux")]
-#[allow(dead_code)]
-mod sni;
 
 // The window and drawing kit, from Rustshot.
 // (It carries more than these windows use.)
-#[macro_use]
-#[allow(dead_code, unused_imports)]
-mod i18n;
-#[allow(dead_code, unused_imports)]
-mod objects;
 #[cfg(not(windows))]
 #[allow(dead_code, unused_imports)]
 mod capture;
@@ -56,6 +54,8 @@ mod icon_path;
 #[cfg(target_os = "macos")]
 #[allow(dead_code, unused_imports)]
 mod macos_objc;
+#[allow(dead_code, unused_imports)]
+mod objects;
 #[allow(dead_code, unused_imports)]
 mod perf;
 #[allow(dead_code, unused_imports)]

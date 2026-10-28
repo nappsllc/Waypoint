@@ -13,6 +13,7 @@ use crate::appicon::Img;
 use std::collections::HashMap;
 
 use crate::browsers::Target;
+use crate::i18n::Key;
 use crate::objects::FRect;
 use crate::pixbuf::PixBuf;
 use crate::theme::Theme;
@@ -101,6 +102,9 @@ impl<P: Page> Driver for Host<'_, P> {
     }
 
     fn on_event(&mut self, ev: Ev) -> bool {
+        // Right to left the layout stays left to right and the frame is
+        // flipped: the pointer is flipped to match.
+        let ev = crate::ui::rtl_ev(ev, self.canvas.width());
         match ev {
             Ev::Resize(w, h) => {
                 self.canvas = PixBuf::new(w.max(1), h.max(1));
@@ -182,6 +186,17 @@ fn run_page(page: &mut impl Page, title: &str, w: u32, h: u32, front: bool, min:
 
 // --- Drawing helpers shared by the windows ----------------------------------
 
+/// A fixed-width button's width: `min`, or wider when `label` (in this
+/// language) needs it.
+fn button_w(ui: &Ui, label: &str, min: f32) -> f32 {
+    ui.cbutton_width(label, false).max(min)
+}
+
+/// A dropdown's width: `min`, or wide enough for its longest item.
+fn dropdown_w(ui: &Ui, items: &[&str], min: f32) -> f32 {
+    (items.iter().map(|s| ui.text_w(12.0, s)).fold(0.0, f32::max) + 50.0).ceil().max(min)
+}
+
 /// Logical → physical px (rounded).
 fn phys(ui: &Ui, r: FRect) -> FRect {
     let k = ui.k;
@@ -249,7 +264,9 @@ fn hovered(ui: &Ui, r: FRect) -> bool {
 
 /// Whether `r` (logical px) was clicked this frame (pressed there).
 fn pressed(ui: &Ui, r: FRect) -> bool {
-    let Some(p) = ui.input.pressed else { return false };
+    let Some(p) = ui.input.pressed else {
+        return false;
+    };
     let clip_ok = ui.input_clip.is_none_or(|c| crate::ui::contains(c, p));
     ui.enabled && clip_ok && crate::ui::contains(phys(ui, r), p)
 }

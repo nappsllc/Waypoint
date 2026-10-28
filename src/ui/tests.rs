@@ -929,7 +929,8 @@ fn shell(script: &str) -> std::process::Command {
 
 #[cfg(not(windows))]
 fn shell(script: &str) -> std::process::Command {
-    let mut c = std::process::Command::new("sh");
+    // (By path: tests that set up the made-up home empty PATH.)
+    let mut c = std::process::Command::new("/bin/sh");
     c.args(["-c", script]);
     c
 }
@@ -970,6 +971,11 @@ fn wrap_breaks_at_spaces_and_inside_long_words() {
     assert_eq!(controls::wrap("the quick brown fox", 9.0, m), ["the quick", "brown fox"]);
     assert_eq!(controls::wrap("a\n\nb c", 9.0, m), ["a", "", "b c"]);
     assert_eq!(controls::wrap("abcdefghijk xy", 4.0, m), ["abcd", "efgh", "ijk", "xy"]);
+    // Chinese and Japanese break between characters, keeping 。 and 「
+    // with their neighbours; a Latin word stays whole.
+    assert_eq!(controls::wrap("ab 「漢字」です。", 4.0, m), ["ab", "「漢字」", "です。"]);
+    assert_eq!(controls::wrap("Waypoint はアプリ", 9.0, m), ["Waypoint", "はアプリ"]);
+    assert_eq!(controls::wrap("Waypoint は", 11.0, m), ["Waypoint は"]);
     assert_eq!(controls::wrap("", 4.0, m), [""]);
     // Even a too-narrow box keeps one character per line.
     assert_eq!(controls::wrap("ab", 0.5, m), ["a", "b"]);

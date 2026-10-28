@@ -99,7 +99,7 @@ fn win_parents() -> std::collections::HashMap<u32, u32> {
 /// A process's program file.
 #[cfg(windows)]
 fn win_image(pid: u32) -> Option<PathBuf> {
-    use crate::win32::{CloseHandle, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+    use crate::win32::{CloseHandle, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if h.is_null() {
@@ -208,7 +208,7 @@ pub fn force_picker() -> bool {
 /// Lets the browser we start take focus (Windows blocks it otherwise).
 #[cfg(windows)]
 pub fn allow_foreground() {
-    use crate::win32::{AllowSetForegroundWindow, ASFW_ANY};
+    use crate::win32::{ASFW_ANY, AllowSetForegroundWindow};
     unsafe {
         AllowSetForegroundWindow(ASFW_ANY);
     }
@@ -319,7 +319,9 @@ fn running_apps_raw() -> Vec<String> {
 fn running_apps_raw() -> Vec<String> {
     use std::os::unix::fs::MetadataExt;
     let me = std::fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(0);
-    let Ok(dir) = std::fs::read_dir("/proc") else { return vec![] };
+    let Ok(dir) = std::fs::read_dir("/proc") else {
+        return vec![];
+    };
     dir.flatten()
         .filter(|e| e.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit()))
         .filter(|e| e.metadata().is_ok_and(|m| m.uid() == me))
@@ -369,12 +371,12 @@ pub fn register() -> Result<String, String> {
     // its package manifest, so there is nothing to write: only the user's pick.
     if let Some(aumid) = crate::win32::package_aumid() {
         open_uri(&format!("ms-settings:defaultapps?registeredAUMID={aumid}"));
-        return Ok("In the Settings page that opened, click \u{201c}Set default\u{201d} for Waypoint.".into());
+        return Ok(tr!("register.win.confirm").into());
     }
     write_registration()?;
     // Windows only lets the user pick the default browser, so open the page for it.
     open_uri(&format!("ms-settings:defaultapps?registeredAppUser={APP_NAME}"));
-    Ok("Registered. In the Settings page that opened, click \u{201c}Set default\u{201d} for Waypoint.".into())
+    Ok(tr!("register.win.registered").into())
 }
 
 /// Lists Waypoint among the browsers without opening Settings (the installer).
@@ -384,7 +386,7 @@ pub fn register_quiet() -> Result<String, String> {
         return Ok(String::new());
     }
     write_registration()?;
-    Ok("Registered.".into())
+    Ok(tr!("register.registered").into())
 }
 
 #[cfg(windows)]
@@ -449,7 +451,7 @@ pub fn unregister() -> Result<String, String> {
     use crate::win32::reg::*;
     if crate::win32::package_aumid().is_some() {
         open_uri("ms-settings:defaultapps");
-        return Ok("Pick another default browser in the Settings page that opened.".into());
+        return Ok(tr!("register.win.pick_other").into());
     }
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let _ = hkcu.delete_subkey_all(format!(r"Software\Clients\StartMenuInternet\{APP_NAME}"));
@@ -461,7 +463,7 @@ pub fn unregister() -> Result<String, String> {
     }
     notify_assoc_changed();
     open_uri("ms-settings:defaultapps");
-    Ok("Removed. Pick another default browser in the Settings page that opened.".into())
+    Ok(tr!("register.win.removed").into())
 }
 
 #[cfg(windows)]
@@ -490,7 +492,7 @@ pub fn is_default() -> bool {
 
 #[cfg(windows)]
 fn notify_assoc_changed() {
-    use crate::win32::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+    use crate::win32::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, std::ptr::null(), std::ptr::null()) };
 }
 
@@ -509,7 +511,7 @@ fn open_uri(uri: &str) {
 #[cfg(target_os = "macos")]
 mod ls {
     use crate::wind::{msg0, ns_string, objc_sel};
-    use core::ffi::{c_char, c_void, CStr};
+    use core::ffi::{CStr, c_char, c_void};
 
     // NSString and CFString are toll-free bridged.
     #[link(name = "CoreServices", kind = "framework")]
@@ -552,14 +554,14 @@ pub fn register() -> Result<String, String> {
         }
     }
     let _ = ls::set(crate::router::OWN_SCHEME, BUNDLE_ID);
-    Ok("Confirm \u{201c}Use Waypoint\u{201d} in the dialog macOS shows.".into())
+    Ok(tr!("register.mac.confirm").into())
 }
 
 #[cfg(target_os = "macos")]
 pub fn unregister() -> Result<String, String> {
     let _ = ls::set("http", "com.apple.safari");
     let _ = ls::set("https", "com.apple.safari");
-    Ok("Safari is the default browser again (confirm in the macOS dialog).".into())
+    Ok(tr!("register.mac.safari").into())
 }
 
 #[cfg(target_os = "macos")]
@@ -588,10 +590,7 @@ fn run(cmd: &str, args: &[&str]) -> Option<String> {
 #[cfg(all(unix, not(target_os = "macos")))]
 pub fn register() -> Result<String, String> {
     // Inside an AppImage the real path is $APPIMAGE, not the mounted binary.
-    let exe = std::env::var_os("APPIMAGE")
-        .map(PathBuf::from)
-        .or_else(|| std::env::current_exe().ok())
-        .ok_or("Cannot find my own executable")?;
+    let exe = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| std::env::current_exe().ok()).ok_or(tr!("register.no_exe"))?;
     let exe = exe.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
     let entry = format!(
         "[Desktop Entry]\nType=Application\nName={APP_NAME}\nGenericName=Web Browser\n\
@@ -617,11 +616,7 @@ pub fn register() -> Result<String, String> {
     for mime in ["x-scheme-handler/http", "x-scheme-handler/https", "text/html"] {
         let _ = run("xdg-mime", &["default", DESKTOP_ID, mime]);
     }
-    if ok || is_default() {
-        Ok("Waypoint is now the default browser.".into())
-    } else {
-        Err("Could not set the default (is xdg-utils installed?). Pick Waypoint in your desktop's Default Applications.".into())
-    }
+    if ok || is_default() { Ok(tr!("register.linux.done").into()) } else { Err(tr!("register.linux.failed").into()) }
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -633,9 +628,9 @@ pub fn unregister() -> Result<String, String> {
             for mime in ["x-scheme-handler/http", "x-scheme-handler/https", "text/html"] {
                 let _ = run("xdg-mime", &["default", prev, mime]);
             }
-            format!("Restored {prev} as the default browser.")
+            tr!("register.linux.restored", name = prev)
         }
-        None => "Removed. Pick another default browser in your desktop settings.".into(),
+        None => tr!("register.linux.removed").into(),
     };
     let _ = std::fs::remove_file(desktop_path());
     Ok(msg)

@@ -77,6 +77,11 @@ Measured on release builds.
   font and Lucide icons. Everything is drawn by Waypoint's own tiny
   renderer (from [Rustshot](https://github.com/nappsllc/rustshot)): no
   web view, no GUI toolkit.
+- **Speaks your language.** 35 languages, following your system's
+  language, or pick one in Settings → General → Language. English is built
+  in; another language is a small file Waypoint downloads from this
+  repository's release the first time it's needed (checked against the
+  hash the app was built with).
 
 ## Install
 
@@ -367,6 +372,14 @@ cargo build --release
   `packaging/windows/` the NSIS installer and MSIX.
 - CI builds all of them on every push, and a `v*` tag publishes a release
   (`.github/workflows/`).
+
+## Translations
+
+Every string the app shows lives in `lang/`, one file per language
+(`en.txt` is the source). Besides English they're machine translated, so
+corrections are very welcome: edit the line in the language's file and
+send a pull request. A translation whose `{placeholders}` don't match
+English's is left out at build time, and English shows instead.
 
 ## More cool apps?
 

@@ -79,6 +79,8 @@ pub struct Config {
     pub keep_in_tray: bool,
     /// Look for a new version once a day (installing always asks).
     pub auto_update: bool,
+    /// The UI language's tag (`de`, `pt-BR`); empty for the system's.
+    pub language: String,
 }
 
 
@@ -96,6 +98,7 @@ impl Default for Config {
             picker_group: "browser".into(),
             keep_in_tray: false,
             auto_update: true,
+            language: String::new(),
         }
     }
 }
@@ -224,13 +227,26 @@ impl RuleKind {
     /// How the rule reads in the UI: "<label> <pattern>".
     pub fn label(self) -> &'static str {
         match self {
-            RuleKind::Domain => "Site is",
-            RuleKind::Contains => "URL contains",
-            RuleKind::StartsWith => "URL starts with",
-            RuleKind::EndsWith => "URL ends with",
-            RuleKind::Wildcard => "URL matches pattern",
-            RuleKind::Regex => "URL matches regex",
-            RuleKind::Source => "App is",
+            RuleKind::Domain => tr!("rule.kind.domain"),
+            RuleKind::Contains => tr!("rule.kind.contains"),
+            RuleKind::StartsWith => tr!("rule.kind.starts_with"),
+            RuleKind::EndsWith => tr!("rule.kind.ends_with"),
+            RuleKind::Wildcard => tr!("rule.kind.wildcard"),
+            RuleKind::Regex => tr!("rule.kind.regex"),
+            RuleKind::Source => tr!("rule.kind.source"),
+        }
+    }
+
+    /// An example pattern, shown in an empty field.
+    pub fn example(self) -> &'static str {
+        match self {
+            RuleKind::Domain => "powernapps.net",
+            RuleKind::Contains => "powernapps.net/r/",
+            RuleKind::StartsWith => "https://powernapps.net/r/",
+            RuleKind::EndsWith => ".pdf",
+            RuleKind::Wildcard => "*.powernapps.net/*",
+            RuleKind::Regex => r"^https://(www\.)?powernapps\.net/",
+            RuleKind::Source => "chrome",
         }
     }
 
@@ -304,6 +320,7 @@ impl Config {
             ("pickerGroup", self.picker_group.as_str().into()),
             ("keepInTray", self.keep_in_tray.into()),
             ("autoUpdate", self.auto_update.into()),
+            ("language", self.language.as_str().into()),
         ])
     }
 
@@ -325,6 +342,7 @@ impl Config {
             picker_group: str_of(v, "pickerGroup").unwrap_or(d.picker_group),
             keep_in_tray: b("keepInTray", d.keep_in_tray),
             auto_update: b("autoUpdate", d.auto_update),
+            language: str_of(v, "language").unwrap_or(d.language),
         }
     }
 }

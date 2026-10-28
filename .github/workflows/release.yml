@@ -33,6 +33,18 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+      - name: Add the language files
+        # Each lang/<tag>.txt but English (built in) as lang-<tag>.txt: the
+        # app downloads the one it needs and checks it against the size and
+        # SHA-256 its build saw.
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/lang
+          for f in lang/*.txt; do
+            tag=$(basename "$f" .txt)
+            [ "$tag" = en ] && continue
+            cp "$f" "artifacts/lang/lang-$tag.txt"
+          done
       - name: Write SHA256SUMS
         run: |
           set -euo pipefail

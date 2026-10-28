@@ -53,9 +53,7 @@ pub fn open(target: &Target, url: &str) -> Result<(), String> {
         }
     }
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Could not start {}: {e}", target.browser))?;
+    let mut child = cmd.spawn().map_err(|e| tr!("launch.failed", name = target.browser, error = e))?;
     // `open` exits right away; reap it so it does not linger as a zombie.
     if l.app_bundle.is_some() {
         std::thread::spawn(move || child.wait());

@@ -9,11 +9,11 @@
 #![cfg_attr(not(test), allow(dead_code))]
 
 use super::layout::H;
-use super::{contains, id_of, Popup, Ui};
-use crate::style::{self as chrome, ALL_LAYERS};
+use super::{Popup, Ui, contains, id_of};
 use crate::icon_path::draw_icon;
 use crate::objects::FRect;
-use crate::uifb::{text_height, text_width, C4};
+use crate::style::{self as chrome, ALL_LAYERS};
+use crate::uifb::{C4, text_height, text_width};
 use crate::wind::key;
 
 const RADIUS: f32 = 8.0;
@@ -717,34 +717,71 @@ pub(super) fn draw_popup(ui: &mut Ui, items: &[String], r: FRect, sel: usize, ho
 
 /// Greedy word wrap of `text` to `max_w` (the unit of `measure`). Every
 /// `\n` starts a new line (empty source lines are kept); words are split
-/// at spaces, and a word wider than a whole line is broken between
-/// characters.
+/// at spaces and between Chinese or Japanese characters (never before a
+/// closing mark like 。 or after an opening one like 「), and a word wider
+/// than a whole line is broken between characters.
 pub fn wrap(text: &str, max_w: f32, measure: impl Fn(&str) -> f32) -> Vec<String> {
     let mut out = Vec::new();
     for src in text.split('\n') {
         let src = src.trim_end_matches('\r');
         let mut line = String::new();
         for word in src.split(' ').filter(|w| !w.is_empty()) {
-            let joined = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
-            if measure(&joined) <= max_w {
-                line = joined;
-                continue;
-            }
-            if !line.is_empty() {
-                out.push(std::mem::take(&mut line));
-            }
-            // The word alone: break it if even that is too wide.
-            for ch in word.chars() {
-                line.push(ch);
-                if measure(&line) > max_w && line.chars().count() > 1 {
-                    line.pop();
-                    out.push(std::mem::replace(&mut line, ch.to_string()));
+            for (i, piece) in cjk_pieces(word).into_iter().enumerate() {
+                let joined = match (line.is_empty(), i) {
+                    (true, _) => piece.to_string(),
+                    (false, 0) => format!("{line} {piece}"),
+                    (false, _) => format!("{line}{piece}"),
+                };
+                if measure(&joined) <= max_w {
+                    line = joined;
+                    continue;
+                }
+                if !line.is_empty() {
+                    out.push(std::mem::take(&mut line));
+                }
+                // The piece alone: break it if even that is too wide.
+                for ch in piece.chars() {
+                    line.push(ch);
+                    if measure(&line) > max_w && line.chars().count() > 1 {
+                        line.pop();
+                        out.push(std::mem::replace(&mut line, ch.to_string()));
+                    }
                 }
             }
         }
         out.push(line);
     }
     out
+}
+
+/// Chinese and Japanese characters (and their punctuation), which lines
+/// may break between without a space.
+fn is_cjk(c: char) -> bool {
+    matches!(c as u32, 0x3000..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF)
+}
+
+/// `word` cut where a line may break inside it: around each Chinese or
+/// Japanese character, keeping closing marks with what they follow and
+/// opening marks with what they precede.
+fn cjk_pieces(word: &str) -> Vec<&str> {
+    const NO_START: &str = "。、，．：；！？）」』】〉》〕”’…ー・々ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ),.:;!?";
+    const NO_END: &str = "（「『【〈《〔“‘(";
+    let mut pieces = Vec::new();
+    let mut from = 0;
+    let mut prev: Option<char> = None;
+    for (i, c) in word.char_indices() {
+        if let Some(p) = prev
+            && (is_cjk(c) || is_cjk(p))
+            && !NO_START.contains(c)
+            && !NO_END.contains(p)
+        {
+            pieces.push(&word[from..i]);
+            from = i;
+        }
+        prev = Some(c);
+    }
+    pieces.push(&word[from..]);
+    pieces
 }
 
 /// Line pitch of wrapped body text (logical px).

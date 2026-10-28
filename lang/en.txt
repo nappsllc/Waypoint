@@ -1,0 +1,244 @@
+# Waypoint's UI strings in English: the source of every translation.
+#
+# `key = value`, one per line. `{name}` is filled in by the app: keep each
+# placeholder a string has (a translation that drops or adds one is not
+# used). `key[one]` / `key[other]`... are plural forms. Escapes: \n \t \\
+# and \s (a space at either end). Other languages are lang/<tag>.txt with
+# the same keys, and `@name` (the language's own name), `@dir` (ltr or rtl)
+# and `@plural` (its rule: src/i18n/plural.rs).
+@name = English
+@dir = ltr
+@plural = one_other
+
+# --- Shared --------------------------------------------------------------
+common.add = Add
+common.add_rule = Add rule
+common.browser = Browser
+common.by_browser = By browser
+common.a_to_z = A–Z
+common.cancel = Cancel
+common.make_default = Make default
+common.open = Open
+common.order = Order
+common.picker = Picker
+common.size.small = Small
+common.size.medium = Medium
+common.size.large = Large
+common.bad_regex = Not a valid regular expression
+common.is_default = Waypoint is your default browser
+
+# --- Rule kinds (a rule reads "<kind> <pattern>") ------------------------
+rule.kind.domain = Domain is
+rule.kind.contains = URL contains
+rule.kind.starts_with = URL starts with
+rule.kind.ends_with = URL ends with
+rule.kind.wildcard = URL matches pattern
+rule.kind.regex = URL matches regex
+rule.kind.source = App is
+rule.hint.domain = Just the site's address, with no https:// in front. Its subdomains match too.
+
+# --- Why a link goes where it goes (Settings › Try a link) --------------
+route.after = Right after {kind} “{pattern}”
+route.rule = Rule {n}: {kind} “{pattern}”
+route.default = Default
+route.only_browser = Only browser
+route.ask = No rule matched: ask
+
+# --- The picker ----------------------------------------------------------
+picker.title = Open with
+picker.no_browsers = No browsers found. Add one in Settings.
+picker.add_rule = Add rule…
+picker.save_failed = Could not save the rule: {error}
+picker.rule.title = New rule
+picker.rule.when = When
+picker.rule.open_in = Open in
+picker.rule.type = Type what to match
+picker.rule.matches = Matches this link
+picker.rule.no_match = Does not match this link (it still applies to others)
+picker.rule.add_open = Add and open
+
+# --- The welcome ---------------------------------------------------------
+welcome.title = Welcome to Waypoint
+welcome.step = Step {n} of {total}
+welcome.skip = Skip setup
+welcome.back = Back
+welcome.next = Next
+welcome.finish = Finish
+welcome.intro = Waypoint sits between your apps and your browsers. When you click a link in mail, chat or any other app, it opens in the right browser and profile: by your rules, or you pick.
+welcome.default.done = Links from other apps come here first.
+welcome.default.make = Make Waypoint the default browser
+welcome.default.how.windows = Windows asks you to confirm it in Default apps.
+welcome.default.how.macos = macOS asks you to confirm it once.
+welcome.default.how.linux = Uses xdg-settings; you can undo it in Settings.
+welcome.tip.browser = Links you click inside a browser stay in that browser.
+welcome.tip.shift = Hold Shift while clicking a link to always get the picker.
+welcome.tip.later = You can change everything later in Settings.
+welcome.profiles.title = Your profiles
+welcome.profiles.text = These are the browsers and profiles Waypoint found. Turn off the ones you never want to pick from: rules can still send links to them.
+welcome.profiles.none = No browsers found. You can add any program in Settings.
+welcome.look.title = The picker
+welcome.look.text = When no rule decides, the picker shows a tile per profile. Press 1–9, use the arrows, or click. You can add a rule right from it.
+welcome.look.size = Tile size
+welcome.look.size_help = Larger tiles are easier to hit.
+welcome.look.order_help = Grouped by browser, or every profile A to Z.
+
+# --- Settings: frame -----------------------------------------------------
+settings.general = General
+settings.about = About
+settings.profiles = Profiles
+settings.done = Done
+settings.open_config = Open config file
+settings.save_failed = Could not save: {error}
+settings.open_browser = Open browser
+settings.opened = Opened {name}
+
+# --- Settings › General --------------------------------------------------
+settings.default.title = Default browser
+settings.default.yes_help = Links from other apps come here first, then open in the right profile.
+settings.default.no = Waypoint is not the default browser
+settings.default.no_help = Make it the default so links from mail, chat and other apps come here.
+settings.fallback = When no rule matches
+settings.fallback_help = Ask every time, or open one profile right away. Hold Shift while clicking a link to always get the picker.
+settings.fallback.picker = Show the picker
+settings.language = Language
+settings.language_help = Waypoint follows your system's language unless you pick one.
+settings.language.system = System ({name})
+settings.language.downloading = Downloading {name}…
+settings.language.failed = Could not download {name} ({error}). Pick it again to try again.
+settings.picker.size = Size
+settings.picker.size_help = How large the profile tiles are.
+settings.picker.order_help = Grouped by browser, or every profile A to Z. The picker can switch too.
+settings.tray = Tray
+settings.tray.keep = Keep in tray
+settings.tray.help.windows = An icon in the notification area from sign-in on, for Settings and links on the clipboard. Off, Waypoint only runs while a window is open.
+settings.tray.help.macos = An icon in the menu bar from login on, for Settings and links on the clipboard; links open a little faster. Off, Waypoint only runs while a window is open.
+settings.tray.help.linux = An icon in the panel from login on, for Settings and links on the clipboard. Needs a tray (on GNOME, the AppIndicator extension). Off, Waypoint only runs while a window is open.
+settings.links = Links
+settings.unwrap = Unwrap tracking links
+settings.unwrap_help = Outlook Safe Links and Google, Facebook, YouTube and Slack redirects open as the real link.
+settings.try = Try a link
+settings.try_help = See where a link would go with your rules.
+settings.try.check = Check
+settings.try.not_web = That is not a web link
+settings.try.opens_in = Opens in {name} ({reason})
+settings.try.picker = Shows the picker ({reason})
+settings.other = Other browsers
+settings.other_help = Any program that opens links: a name, its path, and arguments ({url} places the link, otherwise it goes last).
+settings.other.add = Add browser
+settings.other.new_name = My browser
+settings.appearance = Appearance
+settings.theme = Theme
+settings.theme.system = System
+settings.theme.light = Light
+settings.theme.dark = Dark
+settings.accent = Accent
+
+# --- Settings › General › Updates ---------------------------------------
+update.title = Updates
+update.store = The Microsoft Store keeps Waypoint up to date.
+update.auto = Check for updates automatically
+update.auto_help = Once a day, quietly. Nothing is installed until you click Update.
+update.version = Waypoint {version}
+update.check_now = Check now
+update.checking = Checking for updates…
+update.latest = Waypoint {version} is up to date
+update.available = Waypoint {version} is available
+update.manual_help = You have {version}. Your package manager installs it, or download it from the releases page.
+update.restart_help = You have {version}. Waypoint restarts with the new version.
+update.download = Download
+update.update = Update
+update.installing = Installing {version}…
+update.installing_help = Downloading and checking it.
+update.failed = The update did not work
+update.try_again = Try again
+update.restarting = Restarting…
+update.err.curl = Could not run curl ({error}). Install curl, or download the update from the releases page.
+update.err.address = Refusing a download from an unexpected address
+update.err.check = Could not check for updates: {error}
+update.err.no_asset = Version {version} has no download for this system yet
+update.err.no_sums = The release has no SHA256SUMS
+update.err.not_listed = SHA256SUMS does not list {name}
+update.err.checksum = {name} failed its checksum; nothing was changed
+update.err.move_aside = Could not move the running copy aside
+update.err.setup_unfinished = The setup did not finish ({status})
+update.err.setup_start = Could not start the setup
+update.err.put_in_place = Could not put the new version in place
+update.err.no_app = The download did not hold Waypoint.app
+update.err.replace = Could not replace {path}
+update.err.put_app = Could not put the new Waypoint.app in {path}
+update.err.no_binary = The download did not hold the waypoint binary
+update.err.write = Could not write the new version
+
+# --- Settings › About ----------------------------------------------------
+about.store = Updates come from the Microsoft Store
+about.check = Check for updates
+about.checking = Checking…
+about.latest = Up to date
+about.available = {version} is available
+about.version = Version {version}
+about.blurb = A fast, tiny link router. Every link opens in the right browser and profile, by your rules or a quick pick. Runs on Windows, macOS and Linux, and never asks you to sign in.
+about.more = More from PowerNapps
+about.made = © 2026 PowerNapps · Made in Los Angeles by Denis Platonov
+about.license = Apache-2.0 License
+
+# --- Settings › a profile ------------------------------------------------
+profile.show = Show in the picker
+profile.show_help = A hidden profile still opens links its rules send to it.
+profile.fallback = Use when no rule matches
+profile.fallback_help = Links that match no rule open here without asking.
+profile.rules = Rules
+profile.rules_help = Links that match open in this profile. App rules name the app the link was clicked in; site and URL rules are checked first.
+profile.route = Then route all links here for
+profile.route_help = Every link the same app opens next. Useful for a series of links, like a corporate login with redirects.
+profile.routing = Routing now: {time} left.
+profile.stop = Stop
+profile.no_rules = No rules yet. Add one here, or with Add rule in the picker.
+profile.pick_app = Pick a running app…
+profile.minutes[one] = {n} min
+profile.minutes[other] = {n} min
+profile.seconds[one] = {n} s
+profile.seconds[other] = {n} s
+apps.title = Pick an app
+apps.help = Links clicked in it will open in this profile.
+apps.none = No apps with windows found.
+apps.no_match = No app matches. Use Add to take the name as typed.
+
+# --- Tray menu -----------------------------------------------------------
+tray.open_clipboard = Open link from clipboard
+tray.settings = Settings…
+tray.update = Update available…
+tray.quit = Quit Waypoint
+
+# --- Messages from the system side -------------------------------------
+launch.failed = Could not start {name}: {error}
+tray.err.own_path = Could not find Waypoint's own path: {error}
+tray.err.login_item = Could not change the login item: {error}
+tray.err.no_home = No home folder for the login item
+tray.err.remove = Could not remove {path}: {error}
+tray.err.write = Could not write {path}: {error}
+register.win.confirm = In the Settings page that opened, click “Set default” for Waypoint.
+register.win.registered = Registered. In the Settings page that opened, click “Set default” for Waypoint.
+register.registered = Registered.
+register.win.pick_other = Pick another default browser in the Settings page that opened.
+register.win.removed = Removed. Pick another default browser in the Settings page that opened.
+register.mac.confirm = Confirm “Use Waypoint” in the dialog macOS shows.
+register.mac.safari = Safari is the default browser again (confirm in the macOS dialog).
+register.no_exe = Cannot find my own executable
+register.linux.done = Waypoint is now the default browser.
+register.linux.failed = Could not set the default (is xdg-utils installed?). Pick Waypoint in your desktop's Default Applications.
+register.linux.restored = Restored {name} as the default browser.
+register.linux.removed = Removed. Pick another default browser in your desktop settings.
+
+# --- The UI kit (shared with Rustshot) ----------------------------------
+font.sans = Sans
+font.serif = Serif
+font.mono = Mono
+uisize.auto = Auto
+uisize.p75 = 75 %
+uisize.p90 = 90 %
+uisize.p100 = 100 %
+uisize.p125 = 125 %
+uisize.p150 = 150 %
+uisize.p200 = 200 %
+uisize.toast_auto = UI size Auto
+uisize.toast = UI size {n} %

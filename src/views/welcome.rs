@@ -12,8 +12,8 @@ const PAD: f32 = 28.0;
 const FOOT_H: f32 = 60.0;
 const CTL: f32 = 28.0;
 const STEPS: usize = 3;
-const SIZES: [(&str, &str); 3] = [("small", "Small"), ("medium", "Medium"), ("large", "Large")];
-const ORDERS: [(&str, &str); 2] = [("browser", "By browser"), ("name", "A\u{2013}Z")];
+const SIZES: [(&str, Key); 3] = [("small", key!("common.size.small")), ("medium", key!("common.size.medium")), ("large", key!("common.size.large"))];
+const ORDERS: [(&str, Key); 2] = [("browser", key!("common.by_browser")), ("name", key!("common.a_to_z"))];
 
 struct Welcome {
     cfg: Config,
@@ -73,7 +73,7 @@ impl Page for Welcome {
             let r = FRect { x: PAD + i as f32 * 30.0, y: top, w: 24.0, h: 4.0 };
             fill_rounded(ui, r, 2.0, c);
         }
-        let s = format!("Step {} of {STEPS}", self.step + 1);
+        let s = tr!("welcome.step", n = self.step + 1, total = STEPS);
         let sw = ui.text_w(11.0, &s);
         ui.text_at(11.0, &s, ui.px(w - PAD - sw), ui.px(top + 2.0), tok.tx3, false);
 
@@ -86,7 +86,7 @@ impl Page for Welcome {
         let mut skip = false;
         ui.area(bar, |ui| {
             ui.row(|ui| {
-                skip = ui.clink("skip", "Skip setup", 12.0, false, &tok);
+                skip = ui.clink("skip", tr!("welcome.skip"), 12.0, false, &tok);
             })
         });
         let last = self.step + 1 == STEPS;
@@ -94,9 +94,10 @@ impl Page for Welcome {
         ui.area(bar, |ui| {
             ui.lay.gap = 8.0;
             ui.row_rtl(|ui| {
-                next = ui.width(96.0).cbutton("next", if last { "Finish" } else { "Next" }, None, true, &tok);
+                let label = if last { tr!("welcome.finish") } else { tr!("welcome.next") };
+                next = ui.width(button_w(ui, label, 96.0)).cbutton("next", label, None, true, &tok);
                 if self.step > 0 {
-                    back = ui.width(76.0).cbutton("back", "Back", None, false, &tok);
+                    back = ui.width(button_w(ui, tr!("welcome.back"), 76.0)).cbutton("back", tr!("welcome.back"), None, false, &tok);
                 }
             })
         });
@@ -141,10 +142,17 @@ impl Page for Welcome {
 
 impl Welcome {
     fn step_default(&mut self, ui: &mut Ui, tok: &Tok, y: f32, inner: f32) {
-        let text = "Waypoint sits between your apps and your browsers. When you click a link in mail, chat or any other app, it opens in the right browser and profile: by your rules, or you pick.";
-        let y = heading(ui, tok, "Welcome to Waypoint", text, y, inner);
-        // The card: the state and the button.
-        let card = FRect { x: PAD, y: y + 10.0, w: inner, h: 96.0 };
+        let text = tr!("welcome.intro");
+        let y = heading(ui, tok, tr!("welcome.title"), text, y, inner);
+        // The card: the state (wrapped) and the button.
+        let (title, sub) =
+            if self.is_default { (tr!("common.is_default"), tr!("welcome.default.done")) } else { (tr!("welcome.default.make"), Self::how_text()) };
+        let bw = button_w(ui, tr!("common.make_default"), 128.0);
+        let room = inner - 20.0 - 44.0 - 16.0 - 20.0 - bw - 12.0;
+        let title = crate::ui::controls::wrap(title, room, |s| ui.text_w(13.5, s));
+        let sub = crate::ui::controls::wrap(sub, room, |s| ui.text_w(11.5, s));
+        let text_h = 18.0 * title.len() as f32 + 2.0 + 15.0 * sub.len() as f32;
+        let card = FRect { x: PAD, y: y + 10.0, w: inner, h: (text_h + 40.0).max(96.0) };
         fill_rounded(ui, card, 12.0, tok.side);
         let p = phys(ui, card);
         ui.fb.stroke_rounded(p, ui.px(12.0), ui.px(1.0), tok.sep);
@@ -155,24 +163,23 @@ impl Welcome {
         let (ix, iy) = (ui.px(icon.x + 9.0), ui.px(icon.y + 9.0));
         crate::icon_path::draw_icon(&mut ui.fb, "route", ix, iy, s, C4::rgb(255, 255, 255));
         let tx = icon.x1() + 16.0;
-        let (title, sub) = if self.is_default {
-            ("Waypoint is your default browser", "Links from other apps come here first.")
-        } else {
-            ("Make Waypoint the default browser", Self::how_text())
-        };
-        let bw = 128.0;
-        let room = card.x1() - 20.0 - bw - 12.0 - tx;
-        let title = ui.fit_text(13.5, title, room);
-        ui.text_at(13.5, &title, ui.px(tx), ui.px(cy - 9.0), tok.tx, true);
-        let sub = ui.fit_text(11.5, sub, room);
-        ui.text_at(11.5, &sub, ui.px(tx), ui.px(cy + 10.0), tok.tx2, false);
+        let mut ty = cy - text_h / 2.0;
+        for l in &title {
+            ui.text_at(13.5, l, ui.px(tx), ui.px(ty + 9.0), tok.tx, true);
+            ty += 18.0;
+        }
+        ty += 2.0;
+        for l in &sub {
+            ui.text_at(11.5, l, ui.px(tx), ui.px(ty + 7.5), tok.tx2, false);
+            ty += 15.0;
+        }
         let br = FRect { x: card.x1() - 20.0 - bw, y: cy - CTL / 2.0, w: bw, h: CTL };
         if self.is_default {
             let s = ui.px(22.0);
             let (ix, iy) = (ui.px(br.x1() - 24.0), ui.px(cy) - s / 2.0);
             let c = ui.theme.success;
             crate::icon_path::draw_icon(&mut ui.fb, "okc", ix, iy, s, c);
-        } else if ui.place(br).cbutton("make_default", "Make default", None, true, tok) {
+        } else if ui.place(br).cbutton("make_default", tr!("common.make_default"), None, true, tok) {
             self.status = Some(match crate::platform::register() {
                 Ok(m) => (m, false),
                 Err(e) => (e, true),
@@ -188,33 +195,33 @@ impl Welcome {
             }
             y += 6.0;
         }
-        let tips = [
-            "Links you click inside a browser stay in that browser.",
-            "Hold Shift while clicking a link to always get the picker.",
-            "You can change everything later in Settings.",
-        ];
+        let tips = [tr!("welcome.tip.browser"), tr!("welcome.tip.shift"), tr!("welcome.tip.later")];
         for t in tips {
             let s = ui.px(14.0);
             let (ix, iy) = (ui.px(PAD), ui.px(y + 8.0) - s / 2.0);
             crate::icon_path::draw_icon(&mut ui.fb, "check", ix, iy, s, tok.tx3);
-            ui.text_at(12.0, t, ui.px(PAD + 22.0), ui.px(y + 8.0), tok.tx2, false);
-            y += 24.0;
+            let lines = crate::ui::controls::wrap(t, inner - 22.0, |s| ui.text_w(12.0, s));
+            for l in &lines {
+                ui.text_at(12.0, l, ui.px(PAD + 22.0), ui.px(y + 8.0), tok.tx2, false);
+                y += 16.0;
+            }
+            y += 8.0;
         }
     }
 
     fn how_text() -> &'static str {
         if cfg!(windows) {
-            "Windows asks you to confirm it in Default apps."
+            tr!("welcome.default.how.windows")
         } else if cfg!(target_os = "macos") {
-            "macOS asks you to confirm it once."
+            tr!("welcome.default.how.macos")
         } else {
-            "Uses xdg-settings; you can undo it in Settings."
+            tr!("welcome.default.how.linux")
         }
     }
 
     fn step_profiles(&mut self, ui: &mut Ui, tok: &Tok, y0: f32, inner: f32, h: f32) {
-        let text = "These are the browsers and profiles Waypoint found. Turn off the ones you never want to pick from: rules can still send links to them.";
-        let y = heading(ui, tok, "Your profiles", text, y0, inner);
+        let text = tr!("welcome.profiles.text");
+        let y = heading(ui, tok, tr!("welcome.profiles.title"), text, y0, inner);
         let view = FRect { x: 0.0, y, w: inner + 2.0 * PAD, h: h - FOOT_H - y - 8.0 };
         let max = (self.content_h - view.h).max(0.0);
         if ui.input.wheel != 0 && hovered(ui, view) {
@@ -222,7 +229,7 @@ impl Welcome {
         }
         self.scroll = self.scroll.clamp(0.0, max);
         if self.targets.is_empty() {
-            ui.text_at(12.5, "No browsers found. You can add any program in Settings.", ui.px(PAD), ui.px(y + 16.0), tok.tx2, false);
+            ui.text_at(12.5, tr!("welcome.profiles.none"), ui.px(PAD), ui.px(y + 16.0), tok.tx2, false);
             return;
         }
         let top = y - self.scroll;
@@ -244,29 +251,33 @@ impl Welcome {
         }
         // Rows scrolled up under the heading are covered by it.
         fill_rect(ui, FRect { x: 0.0, y: 0.0, w: view.w, h: y }, tok.win);
-        heading(ui, tok, "Your profiles", text, y0, inner);
+        heading(ui, tok, tr!("welcome.profiles.title"), text, y0, inner);
     }
 
     fn step_look(&mut self, ui: &mut Ui, tok: &Tok, y: f32, inner: f32) {
-        let text = "When no rule decides, the picker shows a tile per profile. Press 1\u{2013}9, use the arrows, or click. You can add a rule right from it.";
-        let mut y = heading(ui, tok, "The picker", text, y, inner) + 6.0;
-        let row = |ui: &mut Ui, label: &str, help: &str, y: f32| {
-            ui.text_at(12.5, label, ui.px(PAD), ui.px(y + 7.0), tok.tx, false);
-            ui.text_at(11.0, help, ui.px(PAD), ui.px(y + 23.0), tok.tx2, false);
+        let text = tr!("welcome.look.text");
+        let mut y = heading(ui, tok, tr!("welcome.look.title"), text, y, inner) + 6.0;
+        // A label and its help left of a control `sw` wide.
+        let row = |ui: &mut Ui, label: &str, help: &str, y: f32, sw: f32| {
+            let room = inner - sw - 16.0;
+            let label = ui.fit_text(12.5, label, room);
+            ui.text_at(12.5, &label, ui.px(PAD), ui.px(y + 7.0), tok.tx, false);
+            let help = ui.fit_text(11.0, help, room);
+            ui.text_at(11.0, &help, ui.px(PAD), ui.px(y + 23.0), tok.tx2, false);
         };
         let mut z = SIZES.iter().position(|(v, _)| *v == self.cfg.picker_size).unwrap_or(1);
-        row(ui, "Tile size", "Larger tiles are easier to hit.", y);
-        let labels: Vec<&str> = SIZES.iter().map(|(_, l)| *l).collect();
+        let labels: Vec<&str> = SIZES.iter().map(|(_, l)| l.get()).collect();
         let sw = ui.seg_width(&labels);
+        row(ui, tr!("welcome.look.size"), tr!("welcome.look.size_help"), y, sw);
         ui.area(FRect { x: PAD + inner - sw, y: y + 1.0, w: sw, h: CTL }, |ui| {
             ui.seg("w_size", &labels, &mut z, tok);
         });
         self.cfg.picker_size = SIZES[z.min(SIZES.len() - 1)].0.into();
         y += 48.0;
         let mut o = ORDERS.iter().position(|(v, _)| *v == self.cfg.picker_group).unwrap_or(0);
-        row(ui, "Order", "Grouped by browser, or every profile A to Z.", y);
-        let labels: Vec<&str> = ORDERS.iter().map(|(_, l)| *l).collect();
+        let labels: Vec<&str> = ORDERS.iter().map(|(_, l)| l.get()).collect();
         let sw = ui.seg_width(&labels);
+        row(ui, tr!("common.order"), tr!("welcome.look.order_help"), y, sw);
         ui.area(FRect { x: PAD + inner - sw, y: y + 1.0, w: sw, h: CTL }, |ui| {
             ui.seg("w_order", &labels, &mut o, tok);
         });
@@ -310,6 +321,7 @@ impl Welcome {
 impl Welcome {
     fn new() -> Welcome {
         let cfg = config::load();
+        crate::i18n::fetch_wanted(false);
         let targets = crate::browsers::detect(&cfg);
         Welcome {
             th: crate::theme::resolve(&cfg),
@@ -330,7 +342,7 @@ impl Welcome {
 /// Show the welcome; true when it was finished (open Settings next).
 pub fn run() -> bool {
     let mut p = Welcome::new();
-    run_page(&mut p, "Welcome to Waypoint", W, H, false, None);
+    run_page(&mut p, tr!("welcome.title"), W, H, false, None);
     p.end == Some(true)
 }
 
@@ -429,5 +441,28 @@ mod tests {
         s.page.step = 2;
         s.frame();
         assert!(Welcome::how_text().contains("xdg-settings") || !cfg!(target_os = "linux"));
+    }
+
+    /// Each step of the welcome fits in every language.
+    #[test]
+    fn fits_in_every_language() {
+        let _g = testenv::lock();
+        for lang in crate::ui::preview::langs() {
+            crate::i18n::with_lang(lang, || {
+                let mut s = welcome();
+                for step in 0..STEPS {
+                    s.page.step = step;
+                    s.frame();
+                    s.save(&format!("lang/{lang}/welcome-{}", step + 1));
+                    let p = s.problems();
+                    assert!(p.is_empty(), "{lang} step {step}: {p:#?}");
+                }
+                s.page.step = 0;
+                s.page.status = Some((tr!("register.linux.failed").into(), true));
+                s.frame();
+                let p = s.problems();
+                assert!(p.is_empty(), "{lang} an error: {p:#?}");
+            });
+        }
     }
 }

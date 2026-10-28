@@ -220,6 +220,7 @@ impl Ui<'_> {
         let px = self.px(self.text_px);
         let pad = self.px(10.0);
         let icon = self.field_icon.take();
+        let placeholder = self.placeholder.take();
         let masked = std::mem::take(&mut self.masked);
         let pad_l = if icon.is_some() { self.px(32.0) } else { pad };
         let inner = FRect { x: r.x + pad_l, y: r.y, w: (r.w - pad_l - pad).max(1.0), h: r.h };
@@ -331,7 +332,11 @@ impl Ui<'_> {
                 }
             } else {
                 let ty = cy - crate::uifb::text_height(font, px) / 2.0;
-                fb.draw_text(font, px, text, ox, ty, th.text.fade(fade));
+                let (shown, c) = match placeholder {
+                    Some(p) if text.is_empty() => (p, th.text_muted),
+                    _ => (text, th.text),
+                };
+                fb.draw_text(font, px, shown, ox, ty, c.fade(fade));
             }
             if focused {
                 let y = (cy - lh / 2.0).round();

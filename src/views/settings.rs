@@ -5,8 +5,8 @@
 
 use super::*;
 use crate::config::{self, Config, CustomBrowser, Rule, RuleKind};
-use crate::ui::controls::wrap;
 use crate::ui::TextState;
+use crate::ui::controls::wrap;
 use crate::update::{self, Release};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -29,20 +29,20 @@ const DEL_W: f32 = 28.0;
 const SAVE_AFTER: Duration = Duration::from_millis(400);
 
 #[cfg(windows)]
-const TRAY_HELP: &str = "An icon in the notification area from sign-in on, for Settings and links on the clipboard. Off, Waypoint only runs while a window is open.";
+const TRAY_HELP: Key = key!("settings.tray.help.windows");
 #[cfg(target_os = "macos")]
-const TRAY_HELP: &str = "An icon in the menu bar from login on, for Settings and links on the clipboard; links open a little faster. Off, Waypoint only runs while a window is open.";
+const TRAY_HELP: Key = key!("settings.tray.help.macos");
 #[cfg(all(unix, not(target_os = "macos")))]
-const TRAY_HELP: &str = "An icon in the panel from login on, for Settings and links on the clipboard. Needs a tray (on GNOME, the AppIndicator extension). Off, Waypoint only runs while a window is open.";
-const SIZES: [(&str, &str); 3] = [("small", "Small"), ("medium", "Medium"), ("large", "Large")];
-const ORDERS: [(&str, &str); 2] = [("browser", "By browser"), ("name", "A\u{2013}Z")];
-/// How long a rule routes all links.
-const ROUTE_FOR: [(u64, &str); 3] = [(1, "1 min"), (2, "2 min"), (5, "5 min")];
-const THEMES: [(&str, &str); 3] = [("system", "System"), ("light", "Light"), ("dark", "Dark")];
+const TRAY_HELP: Key = key!("settings.tray.help.linux");
+const SIZES: [(&str, Key); 3] = [("small", key!("common.size.small")), ("medium", key!("common.size.medium")), ("large", key!("common.size.large"))];
+const ORDERS: [(&str, Key); 2] = [("browser", key!("common.by_browser")), ("name", key!("common.a_to_z"))];
+/// How long a rule routes all links (minutes).
+const ROUTE_FOR: [u64; 3] = [1, 2, 5];
+const THEMES: [(&str, Key); 3] =
+    [("system", key!("settings.theme.system")), ("light", key!("settings.theme.light")), ("dark", key!("settings.theme.dark"))];
 /// The About page's place in `section` (pinned at the rail's foot).
 const ABOUT: usize = usize::MAX;
 const MORE_APPS: &str = "https://powernapps.net/r/waypoint";
-const BLURB: &str = "A fast, tiny link router. Every link opens in the right browser and profile, by your rules or a quick pick. Runs on Windows, macOS and Linux, and never asks you to sign in.";
 
 /// Where an update stands (shared with its worker thread).
 #[derive(Clone, Debug, PartialEq)]
@@ -84,6 +84,8 @@ struct Settings {
     /// A line in the footer: (text, is an error, when).
     status: Option<(String, bool, Instant)>,
     modal: Option<AppPicker>,
+    /// The language list is open, scrolled to this row.
+    langs: Option<usize>,
     try_url: TextState,
     focus_next: Option<String>,
     close: bool,
@@ -96,6 +98,7 @@ struct Settings {
 impl Settings {
     fn new() -> Settings {
         let cfg = config::load();
+        crate::i18n::fetch_wanted(false);
         let saved = cfg.to_json().pretty();
         let targets = crate::browsers::detect(&cfg);
         Settings {
@@ -114,6 +117,7 @@ impl Settings {
             live: None,
             status: None,
             modal: None,
+            langs: None,
             try_url: TextState::new("https://"),
             focus_next: None,
             close: false,
@@ -167,12 +171,12 @@ impl Settings {
     }
 
     fn updates(&mut self, ui: &mut Ui, tok: &Tok) {
-        sec(ui, tok, "Updates");
+        sec(ui, tok, tr!("update.title"));
         if !self.upd_kind.checks() {
-            note(ui, tok, "The Microsoft Store keeps Waypoint up to date.");
+            note(ui, tok, tr!("update.store"));
             return;
         }
-        srow(ui, tok, "Check for updates automatically", Some("Once a day, quietly. Nothing is installed until you click Update."), |ui| {
+        srow(ui, tok, tr!("update.auto"), Some(tr!("update.auto_help")), |ui| {
             ui.switch("auto_update", &mut self.cfg.auto_update, tok);
         });
         // The version and Check now live in About; news shows here too.
@@ -186,21 +190,17 @@ impl Settings {
         let manual = self.upd_kind == update::Kind::Manual;
         let here = update::VERSION;
         let (label, help, button): (String, Option<String>, Option<(&str, bool)>) = match self.upd() {
-            Upd::Idle => (format!("Waypoint {here}"), None, Some(("Check now", false))),
-            Upd::Checking => ("Checking for updates\u{2026}".into(), None, None),
-            Upd::Latest => (format!("Waypoint {here} is up to date"), None, Some(("Check now", false))),
+            Upd::Idle => (tr!("update.version", version = here), None, Some((tr!("update.check_now"), false))),
+            Upd::Checking => (tr!("update.checking").into(), None, None),
+            Upd::Latest => (tr!("update.latest", version = here), None, Some((tr!("update.check_now"), false))),
             Upd::Available(r) => (
-                format!("Waypoint {} is available", r.version),
-                Some(if manual {
-                    format!("You have {here}. Your package manager installs it, or download it from the releases page.")
-                } else {
-                    format!("You have {here}. Waypoint restarts with the new version.")
-                }),
-                Some((if manual { "Download" } else { "Update" }, true)),
+                tr!("update.available", version = r.version),
+                Some(if manual { tr!("update.manual_help", version = here) } else { tr!("update.restart_help", version = here) }),
+                Some((if manual { tr!("update.download") } else { tr!("update.update") }, true)),
             ),
-            Upd::Installing(v) => (format!("Installing {v}\u{2026}"), Some("Downloading and checking it.".into()), None),
-            Upd::Failed(e) => ("The update did not work".into(), Some(e), Some(("Try again", false))),
-            Upd::Restart(_) => ("Restarting\u{2026}".into(), None, None),
+            Upd::Installing(v) => (tr!("update.installing", version = v), Some(tr!("update.installing_help").into()), None),
+            Upd::Failed(e) => (tr!("update.failed").into(), Some(e), Some((tr!("update.try_again"), false))),
+            Upd::Restart(_) => (tr!("update.restarting").into(), None, None),
         };
         let mut clicked = false;
         srow(ui, tok, &label, help.as_deref(), |ui| {
@@ -230,7 +230,7 @@ impl Settings {
         let before = crate::json::parse(&self.saved).map(|v| Config::from_json(&v)).unwrap_or_default();
         match config::save(&self.cfg) {
             Ok(()) => self.saved = now,
-            Err(e) => return self.say(format!("Could not save: {e}"), true),
+            Err(e) => return self.say(tr!("settings.save_failed", error = e), true),
         }
         // A new tile size: the picker sizes itself again.
         if before.picker_size != self.cfg.picker_size {
@@ -389,7 +389,7 @@ impl Page for Settings {
 
     fn paint(&mut self, ui: &mut Ui, (w, h): (f32, f32)) {
         let tok = compact(ui);
-        ui.enabled = self.modal.is_none();
+        ui.enabled = self.modal.is_none() && self.langs.is_none();
         if let Some(id) = self.focus_next.take() {
             ui.focus.focus(&id);
         }
@@ -402,11 +402,17 @@ impl Page for Settings {
             ui.enabled = true;
             self.app_picker(ui, &tok, w, h);
         }
+        if self.langs.is_some() {
+            ui.enabled = true;
+            self.lang_picker(ui, &tok, w, h);
+        }
     }
 
     fn after(&mut self, out: Out) {
         if out.escape {
-            if self.modal.is_some() {
+            if self.langs.is_some() {
+                self.langs = None;
+            } else if self.modal.is_some() {
                 self.modal = None;
             } else {
                 self.close = true;
@@ -481,9 +487,9 @@ impl Settings {
         let mut pick = None;
         for i in 0..n {
             if i == 1 {
-                let up = "PROFILES";
+                let up = crate::i18n::upper(tr!("settings.profiles"));
                 if y + 26.0 > area.y {
-                    ui.text_at(10.0, up, ui.px(area.x + 10.0), ui.px(y + 26.0 - 9.0), tok.tx3, true);
+                    ui.text_at(10.0, &up, ui.px(area.x + 10.0), ui.px(y + 26.0 - 9.0), tok.tx3, true);
                 }
                 y += 26.0;
             }
@@ -500,7 +506,7 @@ impl Settings {
             let tx = r.x + 38.0;
             let tw = r.x1() - tx - 6.0;
             if i == 0 {
-                rail_label(ui, r, "set-sliders", "General", c);
+                rail_label(ui, r, "set-sliders", tr!("settings.general"), c);
                 continue;
             }
             let t = &self.targets[i - 1];
@@ -522,7 +528,7 @@ impl Settings {
         if hit {
             pick = Some(ABOUT);
         }
-        rail_label(ui, foot, "info", "About", c);
+        rail_label(ui, foot, "info", tr!("settings.about"), c);
         // A dot when a new version is out.
         if matches!(self.upd(), Upd::Available(_)) {
             let (dx, dy) = (ui.px(foot.x1() - 14.0), ui.px(foot.y + foot.h / 2.0));
@@ -540,28 +546,28 @@ impl Settings {
         let x = RAIL_W + PAD_X;
         let cy = HDR_H / 2.0;
         let Some(t) = self.current().cloned() else {
-            let title = if self.section == ABOUT { "About" } else { "General" };
+            let title = if self.section == ABOUT { tr!("settings.about") } else { tr!("settings.general") };
             ui.text_at(15.0, title, ui.px(x), ui.px(cy), tok.tx, true);
             return;
         };
         profile_icon(ui, &mut self.pics, &t, x, cy, 32.0);
         let tx = x + 44.0;
-        let bw = 120.0;
+        let bw = ui.cbutton_width(tr!("settings.open_browser"), true).max(120.0);
         let room = w - PAD_X - bw - 12.0 - tx;
         let name = t.profile.clone().unwrap_or_else(|| t.browser.clone());
         let name = ui.fit_text(14.0, &name, room);
         let sub = match (&t.profile, &t.email) {
             (Some(_), Some(e)) => format!("{} \u{b7} {e}", t.browser),
             (Some(_), None) => t.browser.clone(),
-            (None, _) => "Browser".into(),
+            (None, _) => tr!("common.browser").into(),
         };
         let sub = ui.fit_text(11.0, &sub, room);
         ui.text_at(14.0, &name, ui.px(tx), ui.px(cy - 8.0), tok.tx, true);
         ui.text_at(11.0, &sub, ui.px(tx), ui.px(cy + 9.0), tok.tx2, false);
         let r = FRect { x: w - PAD_X - bw, y: cy - CTL / 2.0, w: bw, h: CTL };
-        if ui.place(r).cbutton("open_profile", "Open browser", Some("set-external"), false, tok) {
+        if ui.place(r).cbutton("open_profile", tr!("settings.open_browser"), Some("set-external"), false, tok) {
             match crate::launch::open(&t, "about:blank") {
-                Ok(()) => self.say(format!("Opened {}", t.label()), false),
+                Ok(()) => self.say(tr!("settings.opened", name = t.label()), false),
                 Err(e) => self.say(e, true),
             }
         }
@@ -576,7 +582,7 @@ impl Settings {
         ui.area(bar, |ui| {
             ui.lay.gap = 16.0;
             ui.row(|ui| {
-                if ui.clink("open_config", "Open config file", 12.0, false, tok) {
+                if ui.clink("open_config", tr!("settings.open_config"), 12.0, false, tok) {
                     let _ = config::save(&self.cfg);
                     crate::platform::open_in_editor(&config::dir().join("config.json"));
                 }
@@ -591,7 +597,7 @@ impl Settings {
         });
         ui.area(bar, |ui| {
             ui.row_rtl(|ui| {
-                if ui.width(80.0).cbutton("close", "Done", None, true, tok) {
+                if ui.width(button_w(ui, tr!("settings.done"), 80.0)).cbutton("close", tr!("settings.done"), None, true, tok) {
                     self.close = true;
                 }
             })
@@ -634,11 +640,11 @@ impl Settings {
     // --- General ------------------------------------------------------------
 
     fn general(&mut self, ui: &mut Ui, tok: &Tok) {
-        sec(ui, tok, "Default browser");
+        sec(ui, tok, tr!("settings.default.title"));
         let (label, help) = if self.is_default {
-            ("Waypoint is your default browser", "Links from other apps come here first, then open in the right profile.")
+            (tr!("common.is_default"), tr!("settings.default.yes_help"))
         } else {
-            ("Waypoint is not the default browser", "Make it the default so links from mail, chat and other apps come here.")
+            (tr!("settings.default.no"), tr!("settings.default.no_help"))
         };
         let mut make = false;
         srow(ui, tok, label, Some(help), |ui| {
@@ -647,7 +653,7 @@ impl Settings {
                 let s = ui.px(18.0);
                 crate::icon_path::draw_icon(&mut ui.fb, "check", r.x + (r.w - s) / 2.0, r.y + (r.h - s) / 2.0, s, ui.theme.success);
             } else {
-                make = ui.cbutton("make_default", "Make default", None, true, tok);
+                make = ui.cbutton("make_default", tr!("common.make_default"), None, true, tok);
             }
         });
         if make {
@@ -658,63 +664,62 @@ impl Settings {
             self.is_default = crate::platform::is_default();
         }
 
-        let mut names: Vec<String> = vec!["Show the picker".into()];
+        let mut names: Vec<String> = vec![tr!("settings.fallback.picker").into()];
         names.extend(self.targets.iter().map(|t| t.label()));
         let mut sel = self.cfg.default_target.as_ref().and_then(|id| self.targets.iter().position(|t| &t.id == id)).map_or(0, |i| i + 1);
-        srow(ui, tok, "When no rule matches", Some("Ask every time, or open one profile right away. Hold Shift while clicking a link to always get the picker."), |ui| {
+        srow(ui, tok, tr!("settings.fallback"), Some(tr!("settings.fallback_help")), |ui| {
             let refs: Vec<&str> = names.iter().map(String::as_str).collect();
             ui.width(220.0).dropdown("fallback", &refs, &mut sel);
         });
         self.cfg.default_target = sel.checked_sub(1).and_then(|i| self.targets.get(i)).map(|t| t.id.clone());
 
-        sec(ui, tok, "Picker");
+        sec(ui, tok, tr!("common.picker"));
         let mut z = SIZES.iter().position(|(v, _)| *v == self.cfg.picker_size).unwrap_or(1);
-        srow(ui, tok, "Size", Some("How large the profile tiles are."), |ui| {
-            let labels: Vec<&str> = SIZES.iter().map(|(_, l)| *l).collect();
+        srow(ui, tok, tr!("settings.picker.size"), Some(tr!("settings.picker.size_help")), |ui| {
+            let labels: Vec<&str> = SIZES.iter().map(|(_, l)| l.get()).collect();
             ui.seg("picker_size", &labels, &mut z, tok);
         });
         self.cfg.picker_size = SIZES[z.min(SIZES.len() - 1)].0.into();
         let mut o = ORDERS.iter().position(|(v, _)| *v == self.cfg.picker_group).unwrap_or(0);
-        srow(ui, tok, "Order", Some("Grouped by browser, or every profile A to Z. The picker can switch too."), |ui| {
-            let labels: Vec<&str> = ORDERS.iter().map(|(_, l)| *l).collect();
+        srow(ui, tok, tr!("common.order"), Some(tr!("settings.picker.order_help")), |ui| {
+            let labels: Vec<&str> = ORDERS.iter().map(|(_, l)| l.get()).collect();
             ui.seg("picker_group", &labels, &mut o, tok);
         });
         self.cfg.picker_group = ORDERS[o.min(ORDERS.len() - 1)].0.into();
 
-        sec(ui, tok, "Tray");
-        srow(ui, tok, "Keep in tray", Some(TRAY_HELP), |ui| {
+        sec(ui, tok, tr!("settings.tray"));
+        srow(ui, tok, tr!("settings.tray.keep"), Some(TRAY_HELP.get()), |ui| {
             ui.switch("keep_in_tray", &mut self.cfg.keep_in_tray, tok);
         });
 
         self.updates(ui, tok);
 
-        sec(ui, tok, "Links");
-        srow(ui, tok, "Unwrap tracking links", Some("Outlook Safe Links and Google, Facebook, YouTube and Slack redirects open as the real link."), |ui| {
+        sec(ui, tok, tr!("settings.links"));
+        srow(ui, tok, tr!("settings.unwrap"), Some(tr!("settings.unwrap_help")), |ui| {
             ui.switch("unwrap", &mut self.cfg.unwrap_links, tok);
         });
 
-
-        sec(ui, tok, "Try a link");
-        note(ui, tok, "See where a link would go with your rules.");
+        sec(ui, tok, tr!("settings.try"));
+        note(ui, tok, tr!("settings.try_help"));
         let mut check = false;
         let mut open = false;
         hrow(ui, |ui| {
-            let bw = ui.cbutton_width("Open", false) + ui.cbutton_width("Check", false) + 2.0 * ui.lay.gap;
+            let bw = ui.cbutton_width(tr!("common.open"), false) + ui.cbutton_width(tr!("settings.try.check"), false) + 2.0 * ui.lay.gap;
             let free = ui.row_free() - bw;
             ui.width(free).text_field("try_url", &mut self.try_url);
-            check = ui.cbutton("try_check", "Check", None, false, tok);
-            open = ui.cbutton("try_open", "Open", None, false, tok);
+            check = ui.cbutton("try_check", tr!("settings.try.check"), None, false, tok);
+            open = ui.cbutton("try_open", tr!("common.open"), None, false, tok);
         });
         if check || open {
             match crate::router::normalize_input(self.try_url.text.trim()) {
-                None => self.say("That is not a web link", true),
+                None => self.say(tr!("settings.try.not_web"), true),
                 Some(url) => {
                     let ids: Vec<String> = self.targets.iter().map(|t| t.id.clone()).collect();
                     let d = crate::router::decide(&self.cfg, &ids, &config::State::default(), &url, None, config::now());
                     let whom = d.target.as_ref().and_then(|id| self.targets.iter().find(|t| &t.id == id)).map(|t| t.label());
                     let msg = match whom {
-                        Some(l) => format!("Opens in {l} ({})", d.reason),
-                        None => format!("Shows the picker ({})", d.reason),
+                        Some(l) => tr!("settings.try.opens_in", name = l, reason = d.reason),
+                        None => tr!("settings.try.picker", reason = d.reason),
                     };
                     self.say(msg, false);
                     if open {
@@ -727,8 +732,8 @@ impl Settings {
             }
         }
 
-        sec(ui, tok, "Other browsers");
-        note(ui, tok, "Any program that opens links: a name, its path, and arguments ({url} places the link, otherwise it goes last).");
+        sec(ui, tok, tr!("settings.other"));
+        note(ui, tok, tr!("settings.other_help"));
         let mut gone = None;
         let mut list = std::mem::take(&mut self.cfg.custom_browsers);
         for (i, b) in list.iter_mut().enumerate() {
@@ -748,23 +753,36 @@ impl Settings {
         if let Some(i) = gone {
             list.remove(i);
         }
-        if hrow(ui, |ui| ui.cbutton("cb_add", "Add browser", Some("plus"), false, tok)) {
-            list.push(CustomBrowser { name: "My browser".into(), path: String::new(), args: String::new() });
+        if hrow(ui, |ui| ui.cbutton("cb_add", tr!("settings.other.add"), Some("plus"), false, tok)) {
+            list.push(CustomBrowser { name: tr!("settings.other.new_name").into(), path: String::new(), args: String::new() });
             self.focus_next = Some(format!("cb_path{}", list.len() - 1));
         }
         self.cfg.custom_browsers = list;
 
-        sec(ui, tok, "Appearance");
+        sec(ui, tok, tr!("settings.appearance"));
+        let name = language_name(&self.cfg.language);
+        let mut open = false;
+        let help = match crate::i18n::fetch_state() {
+            crate::i18n::Fetch::Downloading => tr!("settings.language.downloading", name = crate::i18n::current_name()),
+            crate::i18n::Fetch::Failed(error) => tr!("settings.language.failed", name = crate::i18n::current_name(), error),
+            _ => tr!("settings.language_help").to_string(),
+        };
+        srow(ui, tok, tr!("settings.language"), Some(&help), |ui| {
+            open = ui.cbutton("language", &name, Some("chevron"), false, tok);
+        });
+        if open {
+            self.langs = Some(0);
+        }
         let mut t = THEMES.iter().position(|(v, _)| self.cfg.theme.eq_ignore_ascii_case(v)).unwrap_or(0);
-        srow(ui, tok, "Theme", None, |ui| {
-            let labels: Vec<&str> = THEMES.iter().map(|(_, l)| *l).collect();
+        srow(ui, tok, tr!("settings.theme"), None, |ui| {
+            let labels: Vec<&str> = THEMES.iter().map(|(_, l)| l.get()).collect();
             ui.seg("theme", &labels, &mut t, tok);
         });
         self.cfg.theme = THEMES[t.min(THEMES.len() - 1)].0.into();
         let hex = |c: C4| format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b);
         let cur = self.cfg.accent.to_ascii_lowercase();
         let mut pick = None;
-        srow(ui, tok, "Accent", None, |ui| {
+        srow(ui, tok, tr!("settings.accent"), None, |ui| {
             ui.lay.gap = 10.0;
             for a in crate::theme::ACCENTS.iter().rev() {
                 if ui.swatch(&format!("accent_{}", a.0.to_lowercase()), Some(a.1), cur == hex(a.1), tok) {
@@ -800,20 +818,20 @@ impl Settings {
         // "Version 0.1.0 · Check for updates", or where the check stands.
         let vy = top + 33.0;
         let (news, link): (String, Option<&str>) = if !self.upd_kind.checks() {
-            ("Updates come from the Microsoft Store".into(), None)
+            (tr!("about.store").into(), None)
         } else {
             match self.upd() {
-                Upd::Idle => (String::new(), Some("Check for updates")),
-                Upd::Checking => ("Checking\u{2026}".into(), None),
-                Upd::Latest => ("Up to date".into(), None),
-                Upd::Available(r) => (format!("{} is available", r.version), None),
-                Upd::Installing(v) => (format!("Installing {v}\u{2026}"), None),
+                Upd::Idle => (String::new(), Some(tr!("about.check"))),
+                Upd::Checking => (tr!("about.checking").into(), None),
+                Upd::Latest => (tr!("about.latest").into(), None),
+                Upd::Available(r) => (tr!("about.available", version = r.version), None),
+                Upd::Installing(v) => (tr!("update.installing", version = v), None),
                 // (The row below says what failed, with Try again.)
                 Upd::Failed(_) => (String::new(), None),
-                Upd::Restart(_) => ("Restarting\u{2026}".into(), None),
+                Upd::Restart(_) => (tr!("update.restarting").into(), None),
             }
         };
-        let mut ver = format!("Version {}", update::VERSION);
+        let mut ver = tr!("about.version", version = update::VERSION);
         if link.is_some() || !news.is_empty() {
             ver.push_str(" \u{b7} ");
         }
@@ -833,7 +851,7 @@ impl Settings {
         if check {
             self.check_update();
         }
-        let lines = wrap(BLURB, tw, |s| ui.text_w(12.0, s));
+        let lines = wrap(tr!("about.blurb"), tw, |s| ui.text_w(12.0, s));
         let by = vy + 20.0;
         for (i, l) in lines.iter().enumerate() {
             ui.text_at(12.0, l, ui.px(tx), ui.px(by + 17.0 * i as f32), tok.tx2, false);
@@ -852,7 +870,7 @@ impl Settings {
         y += 6.0;
         line(ui, x, y, w, 1.0, tok.sep);
         y += 26.0;
-        ui.text_at(10.0, "MORE FROM POWERNAPPS", ui.px(x), ui.px(y), tok.tx3, true);
+        ui.text_at(10.0, &crate::i18n::upper(tr!("about.more")), ui.px(x), ui.px(y), tok.tx3, true);
         let label = "powernapps.net";
         let lw = ui.text_w(12.0, label) + 19.0;
         let more = ui.area(FRect { x: x + w - lw.ceil(), y: y - CTL / 2.0, w: lw.ceil(), h: CTL }, |ui| ui.row(|ui| ui.clink("about_more", label, 12.0, true, tok)));
@@ -860,16 +878,16 @@ impl Settings {
             crate::platform::spawn_self(&["--pick", &url]);
         }
         y += 30.0;
-        ui.text_at(11.0, "\u{a9} 2026 PowerNapps \u{b7} Made in Los Angeles by Denis Platonov", ui.px(x), ui.px(y), tok.tx3, false);
-        ui.text_at(11.0, "Apache-2.0 License", ui.px(x), ui.px(y + 17.0), tok.tx3, false);
+        ui.text_at(11.0, tr!("about.made"), ui.px(x), ui.px(y), tok.tx3, false);
+        ui.text_at(11.0, tr!("about.license"), ui.px(x), ui.px(y + 17.0), tok.tx3, false);
     }
 
     // --- One profile --------------------------------------------------------
 
     fn profile(&mut self, ui: &mut Ui, tok: &Tok, t: &Target) {
-        sec(ui, tok, "Picker");
+        sec(ui, tok, tr!("common.picker"));
         let mut shown = !self.cfg.hidden.contains(&t.id);
-        srow(ui, tok, "Show in the picker", Some("A hidden profile still opens links its rules send to it."), |ui| {
+        srow(ui, tok, tr!("profile.show"), Some(tr!("profile.show_help")), |ui| {
             ui.switch("shown", &mut shown, tok);
         });
         if shown == self.cfg.hidden.contains(&t.id) {
@@ -883,7 +901,7 @@ impl Settings {
             }
         }
         let mut fallback = self.cfg.default_target.as_deref() == Some(&t.id);
-        srow(ui, tok, "Use when no rule matches", Some("Links that match no rule open here without asking."), |ui| {
+        srow(ui, tok, tr!("profile.fallback"), Some(tr!("profile.fallback_help")), |ui| {
             ui.switch("fallback", &mut fallback, tok);
         });
         if fallback {
@@ -892,12 +910,13 @@ impl Settings {
             self.cfg.default_target = None;
         }
 
-        sec(ui, tok, "Rules");
-        note(ui, tok, "Links that match open in this profile. App rules name the app the link was clicked in; site and URL rules are checked first.");
+        sec(ui, tok, tr!("profile.rules"));
+        note(ui, tok, tr!("profile.rules_help"));
         let mut rules = std::mem::take(&mut self.cfg.rules);
         let mut gone = None;
         let mut any = false;
         let labels: Vec<&str> = RuleKind::ALL.iter().map(|k| k.label()).collect();
+        let kind_w = dropdown_w(ui, &labels, 170.0);
         // The rule routing all links now, and the seconds left.
         let now = config::now();
         let following = config::load_state().last.filter(|l| l.follow_left(now) > 0).and_then(|l| Some((l.rule.clone()?, l.follow_left(now))));
@@ -910,11 +929,12 @@ impl Settings {
             hrow(ui, |ui| {
                 ui.switch(&format!("rule_on{i}"), &mut r.enabled, tok);
                 let mut k = RuleKind::ALL.iter().position(|kind| *kind == r.kind).unwrap_or(0);
-                if ui.width(170.0).dropdown(&format!("rule_kind{i}"), &labels, &mut k) {
+                if ui.width(kind_w).dropdown(&format!("rule_kind{i}"), &labels, &mut k) {
                     r.kind = RuleKind::ALL[k];
                 }
                 let free = ui.row_free() - DEL_W - ui.lay.gap;
                 ui.width(free);
+                ui.placeholder = Some(r.kind.example());
                 self.field(ui, &format!("rule{i}"), &mut r.pattern);
                 if del(ui, tok, &format!("rule_del{i}")) {
                     gone = Some(i);
@@ -923,40 +943,41 @@ impl Settings {
             if r.kind == RuleKind::Regex && !r.pattern.is_empty() && crate::regex::Regex::new(&r.pattern).is_err() {
                 let y = ui.cursor_y();
                 let b = ui.bounds();
-                ui.text_at(11.0, "Not a valid regular expression", ui.px(b.x + 220.0), ui.px(y + 6.0), tok.er, false);
+                ui.text_at(11.0, tr!("common.bad_regex"), ui.px(b.x + 50.0 + kind_w), ui.px(y + 6.0), tok.er, false);
                 ui.space(16.0);
             }
             // Routing all links for a while after it, and the time left
             // while it does.
             let left = following.as_ref().filter(|(k, _)| *k == r.key()).map(|(_, s)| *s);
             let help = match left {
-                Some(s) if r.route_all => format!("Routing now: {} left.", mins(s)),
-                _ => "Every link the same app opens next. Useful for a series of links, like a corporate login with redirects.".into(),
+                Some(s) if r.route_all => tr!("profile.routing", time = mins(s)),
+                _ => tr!("profile.route_help").into(),
             };
             if left.is_some() {
                 self.live.get_or_insert_with(Instant::now);
             }
             // (A hand-set value shows as the nearest choice until changed.)
-            let mut m = ROUTE_FOR.iter().rposition(|(v, _)| *v <= r.minutes).unwrap_or(0);
+            let mut m = ROUTE_FOR.iter().rposition(|v| *v <= r.minutes).unwrap_or(0);
             let mut changed = false;
-            srow(ui, tok, "Then route all links here for", Some(&help), |ui| {
-                if left.is_some() && r.route_all && ui.cbutton(&format!("rule_stop{i}"), "Stop", None, false, tok) {
+            srow(ui, tok, tr!("profile.route"), Some(&help), |ui| {
+                if left.is_some() && r.route_all && ui.cbutton(&format!("rule_stop{i}"), tr!("profile.stop"), None, false, tok) {
                     stop = true;
                 }
                 let on = ui.enabled;
                 ui.enabled = on && r.route_all;
-                let labels: Vec<&str> = ROUTE_FOR.iter().map(|(_, l)| *l).collect();
-                changed = ui.width(90.0).dropdown(&format!("rule_min{i}"), &labels, &mut m);
+                let labels: Vec<String> = ROUTE_FOR.iter().map(|&m| trn!("profile.minutes", m)).collect();
+                let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+                changed = ui.width(dropdown_w(ui, &labels, 90.0)).dropdown(&format!("rule_min{i}"), &labels, &mut m);
                 ui.enabled = on;
                 ui.switch(&format!("rule_all{i}"), &mut r.route_all, tok);
             });
             if changed {
-                r.minutes = ROUTE_FOR[m.min(ROUTE_FOR.len() - 1)].0;
+                r.minutes = ROUTE_FOR[m.min(ROUTE_FOR.len() - 1)];
             }
             ui.space(6.0);
         }
         if !any {
-            note(ui, tok, "No rules yet. Add one here, or with Add rule in the picker.");
+            note(ui, tok, tr!("profile.no_rules"));
         }
         if stop {
             let mut st = config::load_state();
@@ -967,8 +988,8 @@ impl Settings {
         }
         let (mut add, mut pick) = (false, false);
         hrow(ui, |ui| {
-            add = ui.cbutton("rule_add", "Add rule", Some("plus"), false, tok);
-            pick = ui.cbutton("app_pick", "Pick a running app\u{2026}", Some("window"), false, tok);
+            add = ui.cbutton("rule_add", tr!("common.add_rule"), Some("plus"), false, tok);
+            pick = ui.cbutton("app_pick", tr!("profile.pick_app"), Some("window"), false, tok);
         });
         if add {
             rules.push(Rule::new(RuleKind::Domain, String::new(), t.id.clone()));
@@ -988,6 +1009,77 @@ impl Settings {
         }
     }
 
+    // --- The language list ----------------------------------------------------
+
+    /// The languages over the window: the system's, then each one in its
+    /// own name; a click picks it (and the window switches at once).
+    fn lang_picker(&mut self, ui: &mut Ui, tok: &Tok, w: f32, h: f32) {
+        let Some(mut top) = self.langs else { return };
+        let (cw, ch) = (340.0, (h - 60.0).min(480.0));
+        let card = FRect { x: ((w - cw) / 2.0).round(), y: ((h - ch) / 2.0).round(), w: cw, h: ch };
+        ui.modal_card(card);
+        fill_rounded(ui, card, 12.0, tok.win);
+        let p = phys(ui, card);
+        ui.fb.stroke_rounded(p, ui.px(12.0), ui.px(1.0), tok.sep);
+        let pad = 20.0;
+        let inner = cw - 2.0 * pad;
+        ui.text_at(14.0, tr!("settings.language"), ui.px(card.x + pad), ui.px(card.y + pad + 8.0), tok.tx, true);
+        let mut list: Vec<(String, String)> = vec![(String::new(), language_name(""))];
+        list.extend(crate::i18n::languages().into_iter().map(|l| (l.code.to_string(), l.name.to_string())));
+        let ly = card.y + pad + 28.0;
+        let lh = card.y1() - pad - CTL - 12.0 - ly;
+        let rh = 28.0;
+        let rows = (lh / rh).floor().max(1.0) as usize;
+        let max = list.len().saturating_sub(rows);
+        if ui.input.wheel != 0 && hovered(ui, FRect { x: card.x, y: ly, w: cw, h: lh }) {
+            top = if ui.input.wheel > 0 { top.saturating_sub(3) } else { (top + 3).min(max) };
+        }
+        top = top.min(max);
+        let cur = self.cfg.language.trim().to_ascii_lowercase();
+        let mut chosen = None;
+        for (row, (code, name)) in list.iter().enumerate().skip(top).take(rows) {
+            let r = FRect { x: card.x + pad - 6.0, y: ly + (row - top) as f32 * rh, w: inner + 12.0, h: rh - 2.0 };
+            if hovered(ui, r) {
+                fill_rounded(ui, r, 6.0, tok.hv);
+            }
+            if pressed(ui, r) {
+                chosen = Some(code.clone());
+            }
+            if code.to_ascii_lowercase() == cur {
+                let s = ui.px(15.0);
+                let (ix, iy) = (ui.px(r.x + 8.0), ui.px(r.y + r.h / 2.0) - s / 2.0);
+                crate::icon_path::draw_icon(&mut ui.fb, "check", ix, iy, s, tok.acfg);
+            }
+            let name = ui.fit_text(12.5, name, r.w - 44.0);
+            ui.text_at(12.5, &name, ui.px(r.x + 32.0), ui.px(r.y + r.h / 2.0), tok.tx, false);
+        }
+        // How far down the list is.
+        if max > 0 {
+            let th = lh * rows as f32 / list.len() as f32;
+            let ty = ly + (lh - th) * top as f32 / max as f32;
+            fill_rounded(ui, FRect { x: card.x1() - 8.0, y: ty, w: 3.0, h: th }, 1.5, tok.bd);
+        }
+        let bar = FRect { x: card.x + pad, y: card.y1() - pad - CTL, w: inner, h: CTL };
+        let mut cancel = false;
+        ui.area(bar, |ui| {
+            ui.row_rtl(|ui| {
+                cancel = ui.width(button_w(ui, tr!("common.cancel"), 76.0)).cbutton("lang_cancel", tr!("common.cancel"), None, false, tok);
+            })
+        });
+        self.langs = Some(top);
+        if cancel {
+            self.langs = None;
+        }
+        if let Some(code) = chosen {
+            self.langs = None;
+            self.cfg.language = code;
+            crate::i18n::set_language(&self.cfg.language);
+            crate::i18n::fetch_wanted(true);
+            // Saved now: other windows (the tray) follow it.
+            self.save();
+        }
+    }
+
     // --- The running-app chooser --------------------------------------------
 
     fn app_picker(&mut self, ui: &mut Ui, tok: &Tok, w: f32, h: f32) {
@@ -1001,9 +1093,14 @@ impl Settings {
         ui.fb.stroke_rounded(p, ui.px(12.0), ui.px(1.0), tok.sep);
         let pad = 20.0;
         let inner = cw - 2.0 * pad;
-        ui.text_at(14.0, "Pick an app", ui.px(card.x + pad), ui.px(card.y + pad + 8.0), tok.tx, true);
-        ui.text_at(11.5, "Links clicked in it will open in this profile.", ui.px(card.x + pad), ui.px(card.y + pad + 28.0), tok.tx2, false);
-        ui.area(FRect { x: card.x + pad, y: card.y + pad + 44.0, w: inner, h: CTL }, |ui| {
+        ui.text_at(14.0, tr!("apps.title"), ui.px(card.x + pad), ui.px(card.y + pad + 8.0), tok.tx, true);
+        let help = wrap(tr!("apps.help"), inner, |s| ui.text_w(11.5, s));
+        for (i, l) in help.iter().enumerate() {
+            ui.text_at(11.5, l, ui.px(card.x + pad), ui.px(card.y + pad + 28.0 + 15.0 * i as f32), tok.tx2, false);
+        }
+        // The search box and the list below the help's lines.
+        let top = card.y + pad + 44.0 + 15.0 * (help.len().max(1) - 1) as f32;
+        ui.area(FRect { x: card.x + pad, y: top, w: inner, h: CTL }, |ui| {
             ui.field_icon = Some("search");
             if ui.text_field("app_search", &mut m.search) {
                 m.top = 0;
@@ -1011,7 +1108,7 @@ impl Settings {
         });
         let q = m.search.text.trim().to_lowercase();
         let list: Vec<&String> = m.apps.iter().filter(|a| q.is_empty() || a.to_lowercase().contains(&q)).collect();
-        let ly = card.y + pad + 44.0 + CTL + 10.0;
+        let ly = top + CTL + 10.0;
         let lh = card.y1() - pad - CTL - 12.0 - ly;
         let rh = 30.0;
         let rows = (lh / rh).floor().max(1.0) as usize;
@@ -1022,8 +1119,10 @@ impl Settings {
         m.top = m.top.min(max);
         let mut chosen = None;
         if list.is_empty() {
-            let msg = if m.apps.is_empty() { "No apps with windows found." } else { "No app matches. Use Add to take the name as typed." };
-            ui.text_at(12.0, msg, ui.px(card.x + pad), ui.px(ly + rh / 2.0), tok.tx2, false);
+            let msg = if m.apps.is_empty() { tr!("apps.none") } else { tr!("apps.no_match") };
+            for (i, l) in wrap(msg, inner, |s| ui.text_w(12.0, s)).iter().enumerate() {
+                ui.text_at(12.0, l, ui.px(card.x + pad), ui.px(ly + rh / 2.0 + 16.0 * i as f32), tok.tx2, false);
+            }
         }
         for (row, a) in list.iter().skip(m.top).take(rows).enumerate() {
             let r = FRect { x: card.x + pad - 6.0, y: ly + row as f32 * rh, w: inner + 12.0, h: rh - 2.0 };
@@ -1045,9 +1144,9 @@ impl Settings {
         ui.area(bar, |ui| {
             ui.lay.gap = 8.0;
             ui.row_rtl(|ui| {
-                cancel = ui.width(76.0).cbutton("app_cancel", "Cancel", None, false, tok);
+                cancel = ui.width(button_w(ui, tr!("common.cancel"), 76.0)).cbutton("app_cancel", tr!("common.cancel"), None, false, tok);
                 ui.enabled = !typed.is_empty();
-                if ui.width(76.0).cbutton("app_typed", "Add", None, list.is_empty(), tok) {
+                if ui.width(button_w(ui, tr!("common.add"), 76.0)).cbutton("app_typed", tr!("common.add"), None, list.is_empty(), tok) {
                     chosen = Some(typed.clone());
                 }
                 ui.enabled = true;
@@ -1083,9 +1182,20 @@ pub fn run() {
     run_page(&mut s, "Waypoint", W, H, false, None);
 }
 
+/// The name a `language` setting shows: the language's own, or "System
+/// (Deutsch)" for the system's.
+fn language_name(setting: &str) -> String {
+    let langs = crate::i18n::languages();
+    let name = |code: &str| langs.iter().find(|l| l.code.eq_ignore_ascii_case(code)).map(|l| l.name);
+    match name(setting.trim()) {
+        Some(n) if !setting.trim().is_empty() => n.to_string(),
+        _ => tr!("settings.language.system", name = name(crate::i18n::system_language()).unwrap_or("English")),
+    }
+}
+
 /// "3 min" or "45 s".
 fn mins(secs: u64) -> String {
-    if secs >= 60 { format!("{} min", secs.div_ceil(60)) } else { format!("{secs} s") }
+    if secs >= 60 { trn!("profile.minutes", secs.div_ceil(60)) } else { trn!("profile.seconds", secs) }
 }
 
 
@@ -1462,5 +1572,71 @@ mod tests {
         st.update_checked = 0;
         config::save_state(&st).unwrap();
         assert!(!config::load_state().welcomed);
+    }
+
+    /// Every page of Settings, its lists and its sheets fit in every
+    /// language (and the pseudo-languages): no label cut, no text past
+    /// the edge or over other text, scrolled top to bottom.
+    #[test]
+    fn fits_in_every_language() {
+        let _g = testenv::lock();
+        let mut cfg = Config::default();
+        for (i, kind) in RuleKind::ALL.into_iter().enumerate() {
+            let mut r = Rule::new(kind, format!("example{i}.com"), "chrome:Profile 1".into());
+            r.route_all = kind == RuleKind::Source;
+            cfg.rules.push(r);
+        }
+        cfg.rules.push(Rule::new(RuleKind::Regex, "(".into(), "chrome:Profile 1".into()));
+        config::save(&cfg).unwrap();
+        let check = |s: &Sim<Settings>, what: &str, lang: &str| {
+            let p = s.problems();
+            assert!(p.is_empty(), "{lang} {what}: {p:#?}");
+        };
+        for lang in crate::ui::preview::langs() {
+            crate::i18n::with_lang(lang, || {
+                let mut s = settings();
+                check(&s, "general", lang);
+                for i in 0..30 {
+                    s.wheel(-120, 500.0, 300.0);
+                    check(&s, &format!("general, scrolled {i}"), lang);
+                }
+                s.page.langs = Some(0);
+                s.frame();
+                check(&s, "languages", lang);
+                s.page.langs = Some(usize::MAX);
+                s.frame();
+                check(&s, "languages, at the end", lang);
+                s.page.langs = None;
+                for st in
+                    [Upd::Available(Release { version: "9.9.9".into(), assets: vec![] }), Upd::Failed("x".into()), Upd::Installing("9.9.9".into())]
+                {
+                    *s.page.upd.lock().unwrap() = st;
+                    s.frame();
+                    check(&s, "an update", lang);
+                    about(&mut s);
+                    check(&s, "about, an update", lang);
+                    rail(&mut s, 0);
+                }
+                *s.page.upd.lock().unwrap() = Upd::Idle;
+                about(&mut s);
+                check(&s, "about", lang);
+                rail(&mut s, 2);
+                check(&s, "a profile", lang);
+                for i in 0..20 {
+                    s.wheel(-120, 500.0, 300.0);
+                    check(&s, &format!("a profile, scrolled {i}"), lang);
+                }
+                s.page.modal = Some(AppPicker { apps: vec!["Slack".into(), "Kiro".into()], search: TextState::default(), top: 0 });
+                s.frame();
+                check(&s, "apps", lang);
+                s.page.modal.as_mut().unwrap().search = TextState::new("zzz");
+                s.frame();
+                check(&s, "apps, no match", lang);
+                s.page.modal.as_mut().unwrap().apps.clear();
+                s.frame();
+                check(&s, "apps, none", lang);
+                s.save(&format!("lang/{lang}/settings"));
+            });
+        }
     }
 }

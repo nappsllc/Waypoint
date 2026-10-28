@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::config::{self, Config, Rule, RuleKind};
+use crate::ui::controls::wrap;
 use crate::ui::{KeyIn, TextState};
 use crate::wind::key;
 use std::time::Instant;
@@ -16,7 +17,7 @@ const GAP: f32 = 10.0;
 const COLS: usize = 5;
 const FOOT_H: f32 = 52.0;
 const CTL: f32 = 28.0;
-const GROUPS: [(&str, &str); 2] = [("browser", "By browser"), ("name", "A\u{2013}Z")];
+const GROUPS: [(&str, Key); 2] = [("browser", key!("common.by_browser")), ("name", key!("common.a_to_z"))];
 
 /// Tile width, height and icon size for a picker size.
 fn tile_of(size: &str) -> (f32, f32, f32) {
@@ -172,11 +173,15 @@ impl Picker {
 
     /// The tile above or below the selected one, nearest in x.
     fn step_row(&mut self, down: bool) {
-        let Some(cur) = self.tile_rect(self.sel) else { return };
+        let Some(cur) = self.tile_rect(self.sel) else {
+            return;
+        };
         let cx = cur.x + cur.w / 2.0;
         let mut best: Option<(f32, f32, usize)> = None;
         for it in &self.items {
-            let Item::Tile { r, n, .. } = it else { continue };
+            let Item::Tile { r, n, .. } = it else {
+                continue;
+            };
             let dy = if down { r.y - cur.y } else { cur.y - r.y };
             if dy <= 1.0 {
                 continue;
@@ -197,7 +202,7 @@ impl Picker {
         cfg.rules.retain(|r| !(r.kind == rule.kind && r.pattern.eq_ignore_ascii_case(&rule.pattern) && r.target == rule.target));
         cfg.rules.insert(0, rule);
         if let Err(e) = config::save(&cfg) {
-            self.error = Some(format!("Could not save the rule: {e}"));
+            self.error = Some(tr!("picker.save_failed", error = e));
         }
     }
 
@@ -206,7 +211,9 @@ impl Picker {
         if self.chosen.is_some() {
             return;
         }
-        let Some(target) = self.targets.get(t).cloned() else { return };
+        let Some(target) = self.targets.get(t).cloned() else {
+            return;
+        };
         match crate::launch::open(&target, &self.url) {
             Ok(()) => {
                 // An app rule that routes all links: the series goes on in the
@@ -275,7 +282,7 @@ impl Page for Picker {
         fill_rect(ui, FRect { x: 0.0, y: 0.0, w, h }, tok.win);
         let inner = w - 2.0 * PAD;
         if self.targets.is_empty() {
-            ui.text_at(12.5, "No browsers found. Add one in Settings.", ui.px(PAD), ui.px(HEAD_H + 20.0), tok.tx2, false);
+            ui.text_at(12.5, tr!("picker.no_browsers"), ui.px(PAD), ui.px(HEAD_H + 20.0), tok.tx2, false);
         }
 
         // Keys: arrows, 1–9, Ctrl+C; Enter and Esc come back through `after`.
@@ -377,7 +384,7 @@ impl Page for Picker {
         fill_rect(ui, FRect { x: 0.0, y: 0.0, w, h: HEAD_H - 4.0 }, tok.win);
         // One line: the app's icon and name, the link (its host stronger),
         // and the grouping at the right.
-        let gl: Vec<&str> = GROUPS.iter().map(|g| g.1).collect();
+        let gl: Vec<&str> = GROUPS.iter().map(|g| g.1.get()).collect();
         let gw = ui.seg_width(&gl);
         let cy = PAD + CTL / 2.0 - 4.0;
         let mut x = PAD;
@@ -470,15 +477,15 @@ impl Page for Picker {
             ui.row_rtl(|ui| {
                 let on = ui.enabled;
                 ui.enabled = on && !self.targets.is_empty();
-                if ui.width(72.0).cbutton("open", "Open", None, true, &tok) {
+                if ui.width(button_w(ui, tr!("common.open"), 72.0)).cbutton("open", tr!("common.open"), None, true, &tok) {
                     open_sel = true;
                 }
                 ui.enabled = on;
-                if ui.width(72.0).cbutton("cancel", "Cancel", None, false, &tok) {
+                if ui.width(button_w(ui, tr!("common.cancel"), 72.0)).cbutton("cancel", tr!("common.cancel"), None, false, &tok) {
                     self.cancel = true;
                 }
                 ui.enabled = on && !self.targets.is_empty();
-                add = ui.cbutton("add_rule", "Add rule\u{2026}", Some("plus"), false, &tok);
+                add = ui.cbutton("add_rule", tr!("picker.add_rule"), Some("plus"), false, &tok);
                 ui.enabled = on;
             })
         });
@@ -549,7 +556,7 @@ impl Picker {
             (Some(e), _, _) => e.clone(),
             (None, Some(_), true) => tg.browser.clone(),
             (None, Some(_), false) => String::new(),
-            (None, None, _) => "Browser".into(),
+            (None, None, _) => tr!("common.browser").into(),
         };
         if !sub.is_empty() {
             let sub = ui.fit_text(10.5, &sub, tw);
@@ -566,9 +573,16 @@ impl Picker {
     /// [profile]", whether it matches this link, Cancel / Add and open.
     fn paint_sheet(&mut self, ui: &mut Ui, tok: &Tok, w: f32, h: f32) {
         let names: Vec<String> = self.targets.iter().map(|t| t.label()).collect();
-        let Some(sh) = self.sheet.as_mut() else { return };
+        let Some(sh) = self.sheet.as_mut() else {
+            return;
+        };
         let cw = (w - 24.0).min(460.0);
-        let ch = 236.0;
+        // Room for the longest of the match lines (wrapped).
+        let label_w = (ui.text_w(12.0, tr!("picker.rule.when")).max(ui.text_w(12.0, tr!("picker.rule.open_in"))) + 12.0).max(64.0);
+        let msg_w = cw - 40.0 - label_w - 20.0;
+        let msgs = [tr!("picker.rule.type"), tr!("rule.hint.domain"), tr!("common.bad_regex"), tr!("picker.rule.matches"), tr!("picker.rule.no_match")];
+        let msg_lines = msgs.iter().map(|m| wrap(m, msg_w, |s| ui.text_w(11.5, s)).len()).max().unwrap_or(1).max(1);
+        let ch = 236.0 + 15.0 * (msg_lines - 1) as f32;
         let card = FRect { x: ((w - cw) / 2.0).round(), y: ((h - ch) / 2.0).round(), w: cw, h: ch };
         ui.modal_card(card);
         fill_rounded(ui, card, 12.0, tok.win);
@@ -577,12 +591,11 @@ impl Picker {
         let pad = 20.0;
         let inner = cw - 2.0 * pad;
         let x = card.x + pad;
-        ui.text_at(14.0, "New rule", ui.px(x), ui.px(card.y + pad + 8.0), tok.tx, true);
-        let label_w = 64.0;
+        ui.text_at(14.0, tr!("picker.rule.title"), ui.px(x), ui.px(card.y + pad + 8.0), tok.tx, true);
 
         // When [kind] [pattern]
         let y1 = card.y + pad + 34.0;
-        ui.text_at(12.0, "When", ui.px(x), ui.px(y1 + CTL / 2.0), tok.tx2, false);
+        ui.text_at(12.0, tr!("picker.rule.when"), ui.px(x), ui.px(y1 + CTL / 2.0), tok.tx2, false);
         let kinds: Vec<&str> = RuleKind::ALL.iter().map(|k| k.label()).collect();
         let mut k = sh.kind;
         let mut kind_changed = false;
@@ -590,7 +603,7 @@ impl Picker {
         ui.area(FRect { x: x + label_w, y: y1, w: inner - label_w, h: CTL }, |ui| {
             ui.lay.gap = 8.0;
             ui.row(|ui| {
-                kind_changed = ui.width(164.0).dropdown("rule_kind", &kinds, &mut k);
+                kind_changed = ui.width(dropdown_w(ui, &kinds, 164.0)).dropdown("rule_kind", &kinds, &mut k);
                 let free = ui.row_free();
                 let r = ui.alloc(Some(free), CTL);
                 pattern_area = FRect { x: r.x / ui.k, y: y1, w: r.w / ui.k, h: CTL };
@@ -598,7 +611,7 @@ impl Picker {
         });
         // Open in [profile]
         let y2 = y1 + CTL + 12.0;
-        ui.text_at(12.0, "Open in", ui.px(x), ui.px(y2 + CTL / 2.0), tok.tx2, false);
+        ui.text_at(12.0, tr!("picker.rule.open_in"), ui.px(x), ui.px(y2 + CTL / 2.0), tok.tx2, false);
         let refs: Vec<&str> = names.iter().map(String::as_str).collect();
         let mut tsel = sh.target;
         ui.area(FRect { x: x + label_w, y: y2, w: inner - label_w, h: CTL }, |ui| {
@@ -610,7 +623,9 @@ impl Picker {
         // The pattern field last, so the dropdown lists draw over nothing
         // that comes after them.
         let mut st = std::mem::take(&mut sh.pattern);
+        let example = RuleKind::ALL[sh.kind].example();
         ui.area(pattern_area, |ui| {
+            ui.placeholder = Some(example);
             ui.text_field("rule_pattern", &mut st);
         });
         if kind_changed {
@@ -619,7 +634,9 @@ impl Picker {
             let s = self.suggest(kind);
             st = TextState::new(&s);
         }
-        let Some(sh) = self.sheet.as_mut() else { return };
+        let Some(sh) = self.sheet.as_mut() else {
+            return;
+        };
         sh.pattern = st;
         let kind = RuleKind::ALL[sh.kind];
         let rule = Rule::new(
@@ -632,18 +649,20 @@ impl Picker {
         let bad_regex = kind == RuleKind::Regex && crate::regex::Regex::new(&rule.pattern).is_err();
         let matches = !rule.pattern.is_empty() && crate::router::rule_matches(&rule, &self.url, &self.host, self.source.as_deref());
         let (msg, c, icon) = if rule.pattern.is_empty() {
-            ("Type what to match", tok.tx2, "info")
+            (if kind == RuleKind::Domain { tr!("rule.hint.domain") } else { tr!("picker.rule.type") }, tok.tx2, "info")
         } else if bad_regex {
-            ("Not a valid regular expression", tok.er, "alert")
+            (tr!("common.bad_regex"), tok.er, "alert")
         } else if matches {
-            ("Matches this link", ui.theme.success, "okc")
+            (tr!("picker.rule.matches"), ui.theme.success, "okc")
         } else {
-            ("Does not match this link (it still applies to others)", tok.tx2, "info")
+            (tr!("picker.rule.no_match"), tok.tx2, "info")
         };
         let s = ui.px(14.0);
         let (ix, iy) = (ui.px(x + label_w), ui.px(y3 + 7.0) - s / 2.0);
         crate::icon_path::draw_icon(&mut ui.fb, icon, ix, iy, s, c);
-        ui.text_at(11.5, msg, ui.px(x + label_w + 20.0), ui.px(y3 + 7.0), c, false);
+        for (i, l) in wrap(msg, msg_w, |s| ui.text_w(11.5, s)).iter().enumerate() {
+            ui.text_at(11.5, l, ui.px(x + label_w + 20.0), ui.px(y3 + 7.0 + 15.0 * i as f32), c, false);
+        }
 
         let bar = FRect { x, y: card.y1() - pad - CTL, w: inner, h: CTL };
         let ok = !rule.pattern.is_empty() && !bad_regex && !rule.target.is_empty();
@@ -652,10 +671,10 @@ impl Picker {
             ui.lay.gap = 8.0;
             ui.row_rtl(|ui| {
                 ui.enabled = ok;
-                add_open = ui.cbutton("rule_add_open", "Add and open", None, matches, tok);
-                add = ui.cbutton("rule_add", "Add rule", None, !matches, tok);
+                add_open = ui.cbutton("rule_add_open", tr!("picker.rule.add_open"), None, matches, tok);
+                add = ui.cbutton("rule_add", tr!("common.add_rule"), None, !matches, tok);
                 ui.enabled = true;
-                cancel = ui.width(76.0).cbutton("rule_cancel", "Cancel", None, false, tok);
+                cancel = ui.width(button_w(ui, tr!("common.cancel"), 76.0)).cbutton("rule_cancel", tr!("common.cancel"), None, false, tok);
             })
         });
         if cancel {
@@ -747,7 +766,7 @@ fn build(url: String, source: Option<String>) -> (Picker, (u32, u32), (u32, u32)
 /// chosen or it is closed.
 pub fn run(url: String, source: Option<String>) {
     let (mut p, (w, h), min) = build(url, source);
-    run_page(&mut p, "Open with", w, h, true, Some(min));
+    run_page(&mut p, tr!("picker.title"), w, h, true, Some(min));
     let now = (p.w.round() as u32, p.h.round() as u32);
     if p.w > 0.0 && now != (w, h) {
         let mut st = config::load_state();
@@ -989,5 +1008,31 @@ mod tests {
         assert_eq!(site_of("a.com"), "a.com");
         assert_eq!(tile_of("small").0, 96.0);
         assert_eq!(min_size(&Config::default()).0, 420);
+    }
+
+    /// The picker and its Add rule sheet fit in every language.
+    #[test]
+    fn fits_in_every_language() {
+        let _g = testenv::lock();
+        for lang in crate::ui::preview::langs() {
+            crate::i18n::with_lang(lang, || {
+                let mut s = picker("https://github.com/acme/repo?x=1", Some("slack"));
+                let p = s.problems();
+                assert!(p.is_empty(), "{lang} picker: {p:#?}");
+                s.click_id("add_rule");
+                assert!(s.page.sheet.is_some());
+                let p = s.problems();
+                assert!(p.is_empty(), "{lang} add rule: {p:#?}");
+                for (k, pattern) in [(1, "zzz"), (5, "("), (0, "")] {
+                    let sh = s.page.sheet.as_mut().unwrap();
+                    sh.kind = k;
+                    sh.pattern = TextState::new(pattern);
+                    s.frame();
+                    let p = s.problems();
+                    assert!(p.is_empty(), "{lang} add rule {k} {pattern:?}: {p:#?}");
+                }
+                s.save(&format!("lang/{lang}/picker-rule"));
+            });
+        }
     }
 }
