@@ -23,10 +23,7 @@
 
 ## Why I built it
 
-I live in a handful of browser profiles: my own, work, a couple of
-clients. Every link from Outlook, Slack, Kiro or Cursor landed in whichever
-browser happened to be the default, and then I copied it across by hand.
-Many times a day.
+I live in a handful of browser profiles.
 
 What I wanted was simple: a link router that **uses no memory when it isn't
 doing anything**, is **lightweight**, **looks nice**, and **gets the job
@@ -57,7 +54,7 @@ Measured on release builds.
 
 - **Rules first.** You can route links by site, by part of the URL
   (contains, starts with, ends with, a `*` pattern or a regex), or by the
-  app the link came from (Outlook, Slack, Kiro, Cursor, Mabl…). A matching
+  app the link came from (Kiro, for example). A matching
   rule sends the link to its profile without asking.
 - **A picker otherwise.** Big tiles show each browser's icon with the
   profile's picture on its corner, the profile's name and its e-mail. You
@@ -66,8 +63,8 @@ Measured on release builds.
 - **Add a rule on the spot.** *Add rule…* in the picker builds one from
   the link you're opening.
 - **Sign-ins stay together.** When an app starts a login (Kiro: kiro.dev →
-  Microsoft → AWS → a `localhost` callback; Mabl: Microsoft → Okta), the
-  whole chain stays in the profile you picked.
+  Microsoft → AWS → a `localhost` callback), the whole chain stays in the
+  profile you picked.
 - **Clean links.** Outlook Safe Links and Google, Facebook, YouTube and
   Slack redirects are unwrapped first.
 - **Nice to look at.** Light and dark follow your system, with the Inter
@@ -180,9 +177,9 @@ values and signatures stay intact. It accepts only `http`, `https` and
 
 ### Logins that hop between apps
 
-Kiro, Cursor and Mabl send you through a chain of sign-in pages
-(Microsoft, Okta, AWS, then a `localhost` callback). Waypoint keeps the
-whole chain in one profile:
+Kiro sends you through a chain of sign-in pages (kiro.dev, Microsoft,
+AWS, then a `localhost` callback). Waypoint keeps the whole chain in one
+profile:
 
 1. Make an *App is* rule for the app (for example `kiro`), or just pick
    the profile in the picker the first time.
@@ -190,7 +187,7 @@ whole chain in one profile:
    Any login page or `localhost` callback the same app opens in the next
    few minutes goes to the same profile.
 3. Add your company's sign-in hosts under *Login sites* if they aren't
-   there yet (`*.okta.com`, `login.microsoftonline.com`…).
+   there yet (for example `login.microsoftonline.com`).
 
 You don't need a proxy, and nothing is intercepted. It's just routing.
 
@@ -293,7 +290,7 @@ Everything is in one file, saved as you change it:
   "rules": [
     { "kind": "domain", "pattern": "atlassian.net", "target": "chrome:Profile 1", "enabled": true },
     { "kind": "startsWith", "pattern": "github.com/acme", "target": "chrome:Profile 2", "enabled": true },
-    { "kind": "source", "pattern": "outlook", "target": "chrome:Profile 1", "enabled": true }
+    { "kind": "source", "pattern": "kiro", "target": "chrome:Profile 1", "enabled": true }
   ],
   "followLogin": true,
   "followMinutes": 5,
