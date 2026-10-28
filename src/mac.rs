@@ -115,3 +115,13 @@ pub fn run_agent() {
         let _: () = msg_send![&*app, run];
     }
 }
+
+/// Floating level + activate, so the picker shows up on top with focus.
+pub fn float_window(nswindow: *mut std::ffi::c_void) {
+    unsafe {
+        let Some(win) = (nswindow as *mut AnyObject).as_ref() else { return };
+        let _: () = msg_send![win, setLevel: 3isize];
+        let app: Retained<AnyObject> = msg_send![class(c"NSApplication"), sharedApplication];
+        let _: () = msg_send![&*app, activateIgnoringOtherApps: true];
+    }
+}

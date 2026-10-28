@@ -1,63 +1,107 @@
 //! Decides where a link goes: rules first, then login-flow follow, then the default.
 
 use crate::config::{Config, Rule, RuleKind, State};
-use url::Url;
+/// Scheme of a URL-looking string, lowercased (`https`, `file`, ...).
+fn scheme_of(s: &str) -> Option<String> {
+    let (scheme, _) = s.split_once(':')?;
+    let mut chars = scheme.chars();
+    let ok = chars.next()?.is_ascii_alphabetic()
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    ok.then(|| scheme.to_ascii_lowercase())
+}
 
 /// Turn a command-line argument into a URL we are willing to route.
 pub fn normalize_input(raw: &str) -> Option<String> {
     let raw = raw.trim();
-    if let Ok(u) = Url::parse(raw) {
-        if matches!(u.scheme(), "http" | "https" | "file") {
-            // Pass the original text through untouched: OAuth state and
-            // signatures must reach the browser byte for byte.
-            return Some(raw.to_string());
-        }
-        // A Windows path like C:\x.html parses with scheme "c".
-        if u.scheme().len() != 1 {
-            return None;
-        }
+    match scheme_of(raw).as_deref() {
+        // Pass the text through untouched: OAuth state and signatures must
+        // reach the browser byte for byte.
+        Some("http" | "https") if !host_of(raw).is_empty() => return Some(raw.to_string()),
+        Some("file") => return Some(raw.to_string()),
+        // A Windows path like C:\x.html looks like scheme "c".
+        Some(s) if s.len() > 1 => return None,
+        _ => {}
     }
     let path = std::path::Path::new(raw);
-    if path.is_file() {
-        let abs = std::fs::canonicalize(path).ok()?;
-        return Url::from_file_path(strip_verbatim(abs)).ok().map(String::from);
+    if !path.is_file() {
+        return None;
     }
-    None
+    let abs = std::fs::canonicalize(path).ok()?;
+    let s = abs.to_string_lossy();
+    // canonicalize() on Windows yields \\?\C:\..., which file URLs dislike.
+    let s = s.strip_prefix(r"\\?\").unwrap_or(&s).replace('\\', "/");
+    let mut out = String::from(if s.starts_with('/') { "file://" } else { "file:///" });
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"/:-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    Some(out)
 }
 
-fn strip_verbatim(p: std::path::PathBuf) -> std::path::PathBuf {
-    // canonicalize() on Windows yields \\?\C:\..., which file URLs dislike.
-    let s = p.to_string_lossy();
-    match s.strip_prefix(r"\\?\") {
-        Some(rest) => rest.into(),
-        None => p,
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < b.len() && s.is_char_boundary(i + 1) && s.is_char_boundary(i + 3) => {
+                match u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                    Ok(v) => {
+                        out.push(v);
+                        i += 2;
+                    }
+                    Err(_) => out.push(b'%'),
+                }
+            }
+            c => out.push(c),
+        }
+        i += 1;
     }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Path part (from the first `/` after the host, before `?`/`#`).
+fn path_of(url: &str) -> &str {
+    let rest = without_scheme(url);
+    let rest = &rest[rest.find(['/', '?', '#']).unwrap_or(rest.len())..];
+    let end = rest.find(['?', '#']).unwrap_or(rest.len());
+    &rest[..end]
+}
+
+/// Decoded value of a query parameter.
+fn query_param(url: &str, key: &str) -> Option<String> {
+    let q = url.split_once('?')?.1;
+    let q = q.split('#').next().unwrap_or("");
+    q.split('&').find_map(|pair| {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        (percent_decode(k) == key).then(|| percent_decode(v))
+    })
 }
 
 /// Follow well-known redirect wrappers to the real destination.
 pub fn unwrap(url: &str) -> String {
     let mut current = url.to_string();
     for _ in 0..3 {
-        let Ok(u) = Url::parse(&current) else { break };
-        let host = u.host_str().unwrap_or("").to_ascii_lowercase();
-        let path = u.path();
-        let param = if host.ends_with("safelinks.protection.outlook.com") {
-            Some("url")
+        let host = host_of(&current);
+        let path = path_of(&current);
+        let params: &[&str] = if host.ends_with("safelinks.protection.outlook.com") {
+            &["url"]
         } else if (host.starts_with("www.google.") || host.starts_with("google.")) && path == "/url" {
-            Some(if u.query_pairs().any(|(k, _)| k == "q") { "q" } else { "url" })
+            &["q", "url"]
         } else if matches!(host.as_str(), "l.facebook.com" | "lm.facebook.com" | "l.instagram.com") {
-            Some("u")
+            &["u"]
         } else if host.ends_with("youtube.com") && path == "/redirect" {
-            Some("q")
+            &["q"]
         } else if host == "slack-redir.net" {
-            Some("url")
+            &["url"]
         } else {
-            None
-        };
-        let Some(param) = param else { break };
-        let Some(inner) = u.query_pairs().find(|(k, _)| k == param).map(|(_, v)| v.into_owned()) else {
             break;
         };
+        let Some(inner) = params.iter().find_map(|p| query_param(&current, p)) else { break };
         if !(inner.starts_with("http://") || inner.starts_with("https://")) {
             break;
         }
@@ -67,10 +111,15 @@ pub fn unwrap(url: &str) -> String {
 }
 
 pub fn host_of(url: &str) -> String {
-    Url::parse(url)
-        .ok()
-        .and_then(|u| u.host_str().map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase()))
-        .unwrap_or_default()
+    let Some((_, rest)) = url.split_once("://") else { return String::new() };
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    let hostport = authority.rsplit_once('@').map(|(_, h)| h).unwrap_or(authority);
+    let host = if let Some(v6) = hostport.strip_prefix('[') {
+        v6.split(']').next().unwrap_or("")
+    } else {
+        hostport.split(':').next().unwrap_or("")
+    };
+    host.trim_end_matches('.').to_ascii_lowercase()
 }
 
 fn without_scheme(url: &str) -> &str {
@@ -134,7 +183,7 @@ pub fn rule_matches(rule: &Rule, url: &str, host: &str, source: Option<&str>) ->
                 glob(pat, without_scheme(url))
             }
         }
-        RuleKind::Regex => regex::RegexBuilder::new(pat)
+        RuleKind::Regex => regex_lite::RegexBuilder::new(pat)
             .case_insensitive(true)
             .build()
             .map(|r| r.is_match(url))

@@ -240,6 +240,52 @@ fn running_apps_raw() -> Vec<String> {
         .collect()
 }
 
+/// Whether the OS is in dark mode.
+pub fn is_dark() -> bool {
+    #[cfg(windows)]
+    {
+        use winreg::enums::HKEY_CURRENT_USER;
+        winreg::RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+            .and_then(|k| k.get_value::<u32, _>("AppsUseLightTheme"))
+            .is_ok_and(|v| v == 0)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("defaults")
+            .args(["read", "-g", "AppleInterfaceStyle"])
+            .output()
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("Dark"))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+            .output()
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("dark"))
+    }
+}
+
+/// Keeps the picker above other windows and gives it focus.
+#[cfg(windows)]
+pub fn bring_to_front(hwnd: *mut std::ffi::c_void) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SetForegroundWindow, SetWindowPos, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE,
+    };
+    unsafe {
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+        SetForegroundWindow(hwnd);
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn bring_to_front(nswindow: *mut std::ffi::c_void) {
+    crate::mac::float_window(nswindow);
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn bring_to_front(_window: u64) {}
+
 // ---------------------------------------------------------------- Windows
 
 #[cfg(windows)]
