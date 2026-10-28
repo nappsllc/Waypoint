@@ -278,14 +278,18 @@ fn following<'a>(cfg: &'a Config, state: &State, source: Option<&str>, now: u64)
     cfg.rules.iter().find(|r| r.enabled && r.route_all && last.rule.as_deref() == Some(&r.key()))
 }
 
-/// The routing an app rule starts for a link from `source` opened in a
-/// profile picked by hand: the same series, in the picked profile.
+/// The routing a link opened in a profile picked by hand (Shift) starts:
+/// the series of the rule that would have opened it, in the picked profile.
 pub fn routing_for_pick(cfg: &Config, url: &str, source: Option<&str>) -> (u64, Option<String>) {
     let host = host_of(url);
-    cfg.rules
-        .iter()
-        .find(|r| r.enabled && r.route_all && r.kind == RuleKind::Source && rule_matches(r, url, &host, source))
-        .map_or((0, None), routing)
+    in_order(cfg).find(|(_, r)| r.enabled && rule_matches(r, url, &host, source)).map_or((0, None), |(_, r)| routing(r))
+}
+
+/// The rules as they are tried, numbered: site rules win over app rules;
+/// within each group the first match wins.
+fn in_order(cfg: &Config) -> impl Iterator<Item = (usize, &Rule)> {
+    let site = cfg.rules.iter().enumerate().filter(|(_, r)| r.kind != RuleKind::Source);
+    site.chain(cfg.rules.iter().enumerate().filter(|(_, r)| r.kind == RuleKind::Source))
 }
 
 /// What opening a link by `rule` starts: seconds of routing all links.
@@ -315,14 +319,7 @@ pub fn decide(
         return Decision { url, target: Some(last.target.clone()), reason, follow, rule: rule_key };
     }
 
-    // Site rules win over app rules; within each group the first match wins.
-    let ordered = cfg
-        .rules
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| r.kind != RuleKind::Source)
-        .chain(cfg.rules.iter().enumerate().filter(|(_, r)| r.kind == RuleKind::Source));
-    for (i, rule) in ordered {
+    for (i, rule) in in_order(cfg) {
         if rule.enabled && exists(&rule.target) && rule_matches(rule, &url, &host, source) {
             let reason = format!("Rule {}: {} \u{201c}{}\u{201d}", i + 1, rule.kind.label(), rule.pattern);
             let (follow, rule_key) = routing(rule);
@@ -450,6 +447,30 @@ mod tests {
         assert_eq!(d.target.as_deref(), Some("free"));
         // Picked for another app: no series.
         assert_eq!(routing_for_pick(&cfg, "https://x.com", Some("Slack")), (0, None));
+    }
+
+    #[test]
+    fn a_sign_in_url_rule_times_the_series_and_a_pick_takes_it() {
+        let mut cfg = Config::default();
+        let mut signin = rule(RuleKind::Contains, "https://app.kiro.dev/signin", "free");
+        signin.route_all = true;
+        cfg.rules = vec![rule(RuleKind::Source, "kiro", "free"), signin];
+        let known = vec!["free".to_string(), "corp".to_string()];
+        // Sign in by the rule: the AWS step from Kiro follows it.
+        let d = decide(&cfg, &known, &State::default(), "https://app.kiro.dev/signin?x=1", Some("Kiro"), 1000);
+        assert_eq!((d.target.as_deref(), d.follow), (Some("free"), 120));
+        // Shift: corp is picked for the sign-in link; the series is corp's.
+        let (follow, key) = routing_for_pick(&cfg, "https://app.kiro.dev/signin?x=1", Some("Kiro"));
+        assert_eq!(follow, 120);
+        let mut st = State::default();
+        st.last = Some(LastOpen { target: "corp".into(), source: Some("Kiro".into()), at: 1000, follow, rule: key });
+        let d = decide(&cfg, &known, &st, "https://oidc.us-east-2.amazonaws.com/authorize", Some("Kiro"), 1010);
+        assert_eq!(d.target.as_deref(), Some("corp"));
+        // After it, Kiro's other links: the app rule, no timer.
+        let d = decide(&cfg, &known, &st, "https://kiro.dev/docs", Some("Kiro"), 1000 + 121);
+        assert_eq!((d.target.as_deref(), d.follow), (Some("free"), 0));
+        // A pick for a link only the app rule matches starts nothing.
+        assert_eq!(routing_for_pick(&cfg, "https://kiro.dev/docs", Some("Kiro")), (0, None));
     }
 
     #[test]

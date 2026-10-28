@@ -200,10 +200,16 @@ the next minutes goes to the same profile, whatever the site. Links from
 other apps still go through their own rules or the picker. While it runs,
 the rule shows the time left and a *Stop* button.
 
+Want the timer only around sign-in? Put it on a site rule instead: a *URL
+contains* rule for the sign-in link (for Kiro, `app.kiro.dev/signin`) with
+*Then route all links here for* on, next to a plain *App is* rule for the
+app's everyday links. Only the sign-in starts the timer.
+
 Two accounts for the same app (a free one and a work one)? Hold **Shift**
 as you click the app's *Sign in* and pick the other profile: the rest of
-that sign-in follows the profile you picked, and the rule is back to its
-own profile afterwards.
+that sign-in follows the profile you picked (for as long as the rule that
+matched the link routes), and the rule is back to its own profile
+afterwards.
 
 You don't need a proxy, and nothing is intercepted. It's just routing.
 
