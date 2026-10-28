@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Waypoint
+GenericName=Web Browser
+Comment=Open every link in the right browser and profile
+Exec=waypoint %u
+Icon=waypoint
+Terminal=false
+StartupNotify=false
+Categories=Network;WebBrowser;
+MimeType=x-scheme-handler/http;x-scheme-handler/https;x-scheme-handler/waypoint;text/html;application/xhtml+xml;
+Actions=settings;
+
+[Desktop Action settings]
+Name=Settings
+Exec=waypoint --settings

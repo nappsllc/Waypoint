@@ -56,11 +56,11 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "CompanyName", "Waypoint"
+      VALUE "CompanyName", "PowerNapps"
       VALUE "FileDescription", "Waypoint"
       VALUE "FileVersion", "{ver}"
       VALUE "InternalName", "waypoint"
-      VALUE "LegalCopyright", "MIT License"
+      VALUE "LegalCopyright", "Apache-2.0"
       VALUE "OriginalFilename", "waypoint.exe"
       VALUE "ProductName", "Waypoint"
       VALUE "ProductVersion", "{ver}"

@@ -25,6 +25,7 @@ unsafe extern "system" {
     pub fn OpenProcess(access: u32, inherit: BOOL, pid: u32) -> HANDLE;
     pub fn QueryFullProcessImageNameW(h: HANDLE, flags: u32, name: *mut u16, size: *mut u32) -> BOOL;
     pub fn CloseHandle(h: HANDLE) -> BOOL;
+    pub fn GetCurrentApplicationUserModelId(len: *mut u32, id: *mut u16) -> i32;
 }
 
 #[link(name = "user32")]
@@ -43,6 +44,19 @@ unsafe extern "system" {
 #[link(name = "shell32")]
 unsafe extern "system" {
     pub fn SHChangeNotify(event: i32, flags: u32, a: *const c_void, b: *const c_void);
+}
+
+/// The app's AppUserModelID when it runs from its MSIX package (the Store
+/// build), else None.
+pub fn package_aumid() -> Option<String> {
+    let mut buf = [0u16; 256];
+    let mut len = buf.len() as u32;
+    // APPMODEL_ERROR_NO_PACKAGE (15700) for a plain exe.
+    if unsafe { GetCurrentApplicationUserModelId(&mut len, buf.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    let n = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+    Some(String::from_utf16_lossy(&buf[..n]))
 }
 
 /// Registry keys, shaped like the `winreg` crate's calls we used.
@@ -64,6 +78,7 @@ pub mod reg {
         fn RegCloseKey(k: HKEY) -> i32;
     }
 
+    pub const HKEY_CLASSES_ROOT: isize = 0x8000_0000u32 as i32 as isize;
     pub const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
     pub const HKEY_LOCAL_MACHINE: isize = 0x8000_0002u32 as i32 as isize;
     const KEY_READ: u32 = 0x2_0019;

@@ -1,0 +1,101 @@
+name: release
+
+# Push a tag matching Cargo.toml's version (`git tag v0.1.0 && git push
+# origin v0.1.0`) to build every package with ci.yml's jobs and publish
+# them to a GitHub Release. Store and winget submissions run only when
+# their repository variables say so.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag must match Cargo.toml version
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          if [ "v$v" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version v$v"
+            exit 1
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Write SHA256SUMS
+        run: |
+          set -euo pipefail
+          for f in artifacts/*/*; do
+            (cd "$(dirname "$f")" && sha256sum -- "$(basename "$f")")
+          done > SHA256SUMS
+          cat SHA256SUMS
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l artifacts/*/*
+          gh release create "$GITHUB_REF_NAME" \
+            --title "Waypoint $GITHUB_REF_NAME" \
+            --generate-notes \
+            artifacts/*/* SHA256SUMS
+
+  # Partner Center submission: vars.PUBLISH_MSSTORE = 'true', the identity
+  # variables (the .msix carries them) and the MSSTORE_* credentials.
+  msstore:
+    needs: publish
+    if: vars.PUBLISH_MSSTORE == 'true'
+    runs-on: windows-latest
+    env:
+      MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+      MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+      MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
+      MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
+      MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
+      MSSTORE_SELLER_ID: ${{ vars.MSSTORE_SELLER_ID }}
+      MSSTORE_APP_ID: ${{ vars.MSSTORE_APP_ID }}
+    steps:
+      - name: Require Store identity variables
+        run: |
+          if (-not $env:MSIX_IDENTITY_NAME -or -not $env:MSIX_PUBLISHER) {
+            Write-Error "MSIX_IDENTITY_NAME and MSIX_PUBLISHER must be set; the .msix was built with the dev placeholder identity otherwise."
+            exit 1
+          }
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: waypoint-windows-msix
+          path: artifacts
+      - uses: microsoft/microsoft-store-apppublisher@v1
+      - name: Submit to Partner Center
+        run: |
+          msstore reconfigure --tenantId $env:MSSTORE_TENANT_ID --sellerId $env:MSSTORE_SELLER_ID `
+            --clientId $env:MSSTORE_CLIENT_ID --clientSecret $env:MSSTORE_CLIENT_SECRET
+          $pkg = Get-ChildItem artifacts\*.msix | Where-Object Name -notlike '*sideload*' | Select-Object -First 1
+          msstore publish $PWD -i $pkg.FullName -id $env:MSSTORE_APP_ID
+
+  # Needs an existing nappsllc.Waypoint manifest in winget-pkgs (the first
+  # one is submitted by hand) and a WINGET_TOKEN.
+  winget:
+    needs: publish
+    if: vars.PUBLISH_WINGET == 'true'
+    runs-on: windows-latest
+    steps:
+      - name: Open winget-pkgs PR
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          $v = $env:GITHUB_REF_NAME.TrimStart('v')
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:GITHUB_REF_NAME/waypoint-$v-setup.exe"
+          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
+          .\wingetcreate.exe update nappsllc.Waypoint --version $v --urls $url --submit --token $env:WINGET_TOKEN

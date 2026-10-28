@@ -267,6 +267,30 @@ const HTML_PROG_ID: &str = "WaypointHTML";
 
 #[cfg(windows)]
 pub fn register() -> Result<String, String> {
+    // The Store build declares http, https, waypoint: and the HTML types in
+    // its package manifest, so there is nothing to write: only the user's pick.
+    if let Some(aumid) = crate::win32::package_aumid() {
+        open_uri(&format!("ms-settings:defaultapps?registeredAUMID={aumid}"));
+        return Ok("In the Settings page that opened, click \u{201c}Set default\u{201d} for Waypoint.".into());
+    }
+    write_registration()?;
+    // Windows only lets the user pick the default browser, so open the page for it.
+    open_uri(&format!("ms-settings:defaultapps?registeredAppUser={APP_NAME}"));
+    Ok("Registered. In the Settings page that opened, click \u{201c}Set default\u{201d} for Waypoint.".into())
+}
+
+/// Lists Waypoint among the browsers without opening Settings (the installer).
+#[cfg(windows)]
+pub fn register_quiet() -> Result<String, String> {
+    if crate::win32::package_aumid().is_some() {
+        return Ok(String::new());
+    }
+    write_registration()?;
+    Ok("Registered.".into())
+}
+
+#[cfg(windows)]
+fn write_registration() -> Result<(), String> {
     use crate::win32::reg::*;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = exe.to_string_lossy().to_string();
@@ -319,14 +343,16 @@ pub fn register() -> Result<String, String> {
     reg.set_value(APP_NAME, &format!(r"{base}\Capabilities")).map_err(e)?;
 
     notify_assoc_changed();
-    // Windows only lets the user pick the default browser, so open the page for it.
-    open_uri(&format!("ms-settings:defaultapps?registeredAppUser={APP_NAME}"));
-    Ok("Registered. In the Settings page that opened, click \u{201c}Set default\u{201d} for Waypoint.".into())
+    Ok(())
 }
 
 #[cfg(windows)]
 pub fn unregister() -> Result<String, String> {
     use crate::win32::reg::*;
+    if crate::win32::package_aumid().is_some() {
+        open_uri("ms-settings:defaultapps");
+        return Ok("Pick another default browser in the Settings page that opened.".into());
+    }
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let _ = hkcu.delete_subkey_all(format!(r"Software\Clients\StartMenuInternet\{APP_NAME}"));
     let _ = hkcu.delete_subkey_all(format!(r"Software\Classes\{PROG_ID}"));
@@ -344,10 +370,23 @@ pub fn unregister() -> Result<String, String> {
 pub fn is_default() -> bool {
     use crate::win32::reg::*;
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let aumid = crate::win32::package_aumid();
     ["UserChoiceLatest", "UserChoice"].iter().any(|leaf| {
-        hkcu.open_subkey(format!(r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\{leaf}"))
+        let Ok(prog) = hkcu
+            .open_subkey(format!(r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\{leaf}"))
             .and_then(|k| k.get_value::<String, _>("ProgId"))
-            .is_ok_and(|v| v == PROG_ID)
+        else {
+            return false;
+        };
+        match &aumid {
+            // A packaged handler's ProgId is AppX<hash>; its Application key
+            // names the app it belongs to.
+            Some(id) => RegKey::predef(HKEY_CLASSES_ROOT)
+                .open_subkey(format!(r"{prog}\Application"))
+                .and_then(|k| k.get_value::<String, _>("AppUserModelID"))
+                .is_ok_and(|v| v.eq_ignore_ascii_case(id)),
+            None => prog == PROG_ID,
+        }
     })
 }
 

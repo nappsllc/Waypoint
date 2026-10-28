@@ -65,16 +65,23 @@ The usual rules apply, then the picker.
 
 ## Install
 
-Download the build for your OS from Releases, or build it (below).
+Downloads are on the [Releases](https://github.com/nappsllc/waypoint/releases) page.
 
-- **Windows:** put `Waypoint.exe` somewhere permanent, run
-  `Waypoint.exe --register`, then pick Waypoint in the
-  Default apps page that opens. Or open Settings and click *Make default*.
-- **macOS:** move `Waypoint.app` to Applications, open it, and click
-  *Make default* in Settings (confirm macOS's dialog).
-- **Linux:** put `waypoint` on your PATH and run
-  `waypoint --register` (xdg-utils). `--unregister` restores the
-  previous default browser.
+- **Windows:**
+  - `waypoint-<version>-setup.exe`: the installer (per user, no admin).
+    It lists Waypoint as a browser and opens the Default apps page: click
+    *Set default* for Waypoint.
+  - `waypoint-<version>-setup-unsigned.exe`: the same installer without a
+    code signature (SmartScreen asks once: *More info* → *Run anyway*).
+  - `waypoint-<version>-windows-x64.exe`: the portable exe. Put it somewhere
+    permanent and run `waypoint-<version>-windows-x64.exe --register`, or
+    open Settings and click *Make default*.
+  - Microsoft Store: the `.msix` package (Store listing to come).
+- **macOS:** open the `.dmg`, drag Waypoint to Applications, open it and
+  click *Make default* in Settings (confirm macOS's dialog).
+- **Linux:** install the `.deb`, or unpack the tarball and put `waypoint` on
+  your PATH. Then run `waypoint --register` (xdg-utils). `--unregister`
+  restores the previous default browser.
 
 Run it with no arguments for Settings.
 
@@ -130,7 +137,11 @@ cargo build --release
 ```
 
 - Linux needs the X11 and Xrandr development headers.
-- macOS: `packaging/macos/bundle.sh` makes `target/Waypoint.app`.
+- macOS: `packaging/macos/bundle.sh` makes `target/Waypoint.app`, and
+  `packaging/macos/package.sh` the zip and dmg.
+- Packages: `packaging/linux/` (tarball, deb), `packaging/windows/`
+  (NSIS installer, MSIX). CI builds all of them on every push, and a `v*`
+  tag publishes a release (`.github/workflows/`).
 - Windows: the icon and version info are embedded when `rc.exe` (Windows SDK)
   is found.
 

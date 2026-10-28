@@ -1,0 +1,183 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  # release.yml reuses these jobs to build the tagged packages.
+  workflow_call:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Install X11 headers and validators
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxrandr-dev libxext-dev desktop-file-utils
+      - name: Validate the desktop entry
+        run: desktop-file-validate packaging/linux/waypoint.desktop
+      - name: Test
+        run: cargo test
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Build
+        run: |
+          cargo build --release
+          size=$(stat -c %s target/release/waypoint)
+          echo "::notice title=Linux exe size::$size bytes"
+      - name: Package (tarball, deb)
+        run: |
+          bash packaging/linux/package.sh
+          bash packaging/linux/deb.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: waypoint-linux
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Test
+        run: cargo test
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Build (universal)
+        run: |
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+          mkdir -p dist
+          lipo -create -output dist/waypoint \
+            target/aarch64-apple-darwin/release/waypoint target/x86_64-apple-darwin/release/waypoint
+          lipo -info dist/waypoint
+          echo "::notice title=macOS exe size (universal)::$(stat -f %z dist/waypoint) bytes"
+      - name: Bundle
+        run: bash packaging/macos/bundle.sh dist/waypoint dist
+      # Developer ID signature and notarization when the Apple secrets are
+      # set; otherwise an ad-hoc signature (other Macs need right-click > Open).
+      - name: Sign and notarize
+        env:
+          APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          if [ -z "$APPLE_CERT_P12" ]; then
+            echo "APPLE_CERT_P12 not configured: ad-hoc signature only"
+            codesign --force --deep --sign - dist/Waypoint.app
+            codesign --verify --deep --strict --verbose=2 dist/Waypoint.app
+            exit 0
+          fi
+          set -euo pipefail
+          p12="$RUNNER_TEMP/cert.p12"
+          kc="$RUNNER_TEMP/ci-keychain"
+          trap 'security delete-keychain "$kc" >/dev/null 2>&1 || true; rm -f "$p12"' EXIT
+          echo "$APPLE_CERT_P12" | base64 --decode > "$p12"
+          security create-keychain -p ci "$kc"
+          security set-keychain-settings "$kc"
+          security unlock-keychain -p ci "$kc"
+          security import "$p12" -k "$kc" -P "$APPLE_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k ci "$kc"
+          security list-keychains -d user -s "$kc"
+          id=$(security find-identity -v -p codesigning "$kc" | sed -n 's/.*"\(Developer ID Application[^"]*\)".*/\1/p' | head -n1)
+          echo "signing with: $id"
+          codesign --force --options runtime --timestamp --sign "$id" dist/Waypoint.app
+          ditto -c -k --keepParent dist/Waypoint.app "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_PASSWORD" --wait
+          xcrun stapler staple dist/Waypoint.app
+      - name: Package (zip, dmg)
+        run: bash packaging/macos/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: waypoint-macos
+          path: |
+            dist/*.zip
+            dist/*.dmg
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Test
+        run: cargo test
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Build
+        run: |
+          cargo build --release
+          $size = (Get-Item target\release\waypoint.exe).Length
+          echo "::notice title=Windows exe size::$size bytes"
+      # Authenticode: with WINDOWS_CERT_PFX (base64 .pfx) and
+      # WINDOWS_CERT_PASSWORD set, the exe, the setup.exe and its uninstaller
+      # are signed. The -unsigned installer is always built too.
+      - name: Load the code-signing certificate
+        env:
+          WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+        run: |
+          if (-not $env:WINDOWS_CERT_PFX) { Write-Host 'WINDOWS_CERT_PFX not configured: unsigned build'; exit 0 }
+          $pfx = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX))
+          "WINDOWS_CERT_PFX_FILE=$pfx" >> $env:GITHUB_ENV
+      - name: Sign the exe
+        if: env.WINDOWS_CERT_PFX_FILE != ''
+        env:
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: packaging\windows\sign.ps1 target\release\waypoint.exe
+      - name: Portable exe and installers (NSIS)
+        env:
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          choco install nsis -y --no-progress
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\release\waypoint.exe "dist\waypoint-$v-windows-x64.exe"
+          & $nsis /DPRODUCT_VERSION=$v /DOUTSUFFIX=-unsigned packaging\windows\installer.nsi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($env:WINDOWS_CERT_PFX_FILE) {
+            & $nsis /DPRODUCT_VERSION=$v /DSIGN packaging\windows\installer.nsi
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          Get-ChildItem dist\*.exe | Format-Table Name, Length
+      - name: MSIX (Microsoft Store)
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY: ${{ vars.MSIX_PUBLISHER_DISPLAY }}
+          MSIX_SIGN_PFX: ${{ secrets.MSIX_SIGN_PFX }}
+          MSIX_SIGN_PASSWORD: ${{ secrets.MSIX_SIGN_PASSWORD }}
+        run: packaging\windows\msix.ps1
+      - name: Remove the certificate
+        if: always()
+        run: Remove-Item (Join-Path $env:RUNNER_TEMP 'codesign.pfx') -Force -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v4
+        with:
+          name: waypoint-windows
+          path: dist/*.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: waypoint-windows-msix
+          path: dist/*.msix

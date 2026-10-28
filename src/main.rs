@@ -77,6 +77,7 @@ Usage:
   waypoint --settings     open settings
   waypoint --register     make Waypoint the default browser
   waypoint --unregister   stop being the default browser
+  waypoint --register --quiet   (Windows) list Waypoint as a browser, open nothing
 ";
 
 /// Opens the link if a rule decides; `Err(url)` means the user must pick.
@@ -106,6 +107,16 @@ pub fn handle_link(url: &str, source: Option<String>) {
     }
 }
 
+#[cfg(windows)]
+fn register(quiet: bool) -> Result<String, String> {
+    if quiet { platform::register_quiet() } else { platform::register() }
+}
+
+#[cfg(not(windows))]
+fn register(_quiet: bool) -> Result<String, String> {
+    platform::register()
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |f: &str| args.iter().any(|a| a == f);
@@ -116,7 +127,7 @@ fn main() {
         return;
     }
     if flag("--register") || flag("--unregister") {
-        let r = if flag("--register") { platform::register() } else { platform::unregister() };
+        let r = if flag("--unregister") { platform::unregister() } else { register(flag("--quiet")) };
         match r {
             Ok(m) => println!("{m}"),
             Err(m) => {

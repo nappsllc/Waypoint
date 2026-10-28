@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 uap10 desktop rescap">
+  <Identity Name="@IDENTITY_NAME@" Publisher="@PUBLISHER@" Version="@VERSION@" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>Waypoint</DisplayName>
+    <PublisherDisplayName>@PUBLISHER_DISPLAY@</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <Description>Open every link in the right browser and profile</Description>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Applications>
+    <!-- Start opens Settings; a link arrives as the first argument. -->
+    <Application Id="Waypoint" Executable="waypoint.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Waypoint" Description="Open every link in the right browser and profile"
+        BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
+      </uap:VisualElements>
+      <Extensions>
+        <uap3:Extension Category="windows.appExecutionAlias" Executable="waypoint.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:AppExecutionAlias>
+            <desktop:ExecutionAlias Alias="waypoint.exe" />
+          </uap3:AppExecutionAlias>
+        </uap3:Extension>
+        <!-- http and https make Waypoint a candidate in Settings > Apps >
+             Default apps (the user picks it; platform::register opens that
+             page). waypoint: is the hand-over link from a browser. -->
+        <uap3:Extension Category="windows.protocol" Executable="waypoint.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:Protocol Name="http" Parameters="&quot;%1&quot;">
+            <uap:DisplayName>Waypoint</uap:DisplayName>
+          </uap3:Protocol>
+        </uap3:Extension>
+        <uap3:Extension Category="windows.protocol" Executable="waypoint.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:Protocol Name="https" Parameters="&quot;%1&quot;">
+            <uap:DisplayName>Waypoint</uap:DisplayName>
+          </uap3:Protocol>
+        </uap3:Extension>
+        <uap3:Extension Category="windows.protocol" Executable="waypoint.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:Protocol Name="waypoint" Parameters="&quot;%1&quot;">
+            <uap:DisplayName>Waypoint</uap:DisplayName>
+          </uap3:Protocol>
+        </uap3:Extension>
+        <uap3:Extension Category="windows.fileTypeAssociation" Executable="waypoint.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:FileTypeAssociation Name="html" Parameters="&quot;%1&quot;">
+            <uap:DisplayName>Waypoint HTML document</uap:DisplayName>
+            <uap:SupportedFileTypes>
+              <uap:FileType>.htm</uap:FileType>
+              <uap:FileType>.html</uap:FileType>
+              <uap:FileType>.xhtml</uap:FileType>
+            </uap:SupportedFileTypes>
+          </uap3:FileTypeAssociation>
+        </uap3:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>
