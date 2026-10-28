@@ -131,6 +131,115 @@ pub fn open_path(p: &Path) {
     let _ = std::process::Command::new(cmd).arg(p).spawn();
 }
 
+/// Starts another copy of ourselves (picker or settings window).
+pub fn spawn_self(args: &[&str]) {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe).args(args).spawn();
+    }
+}
+
+/// Opens the settings file in a text editor.
+pub fn open_in_editor(p: &Path) {
+    #[cfg(windows)]
+    let _ = std::process::Command::new("notepad").arg(p).spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg("-t").arg(p).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    open_path(p);
+}
+
+/// Names of apps running right now, for the "links from app" picker.
+pub fn running_apps() -> Vec<String> {
+    let mut names = running_apps_raw();
+    names.retain(|n| !n.is_empty() && !n.eq_ignore_ascii_case(APP_NAME) && n != "browserprofiler");
+    names.sort_by_key(|n| n.to_lowercase());
+    names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    names
+}
+
+#[cfg(windows)]
+fn running_apps_raw() -> Vec<String> {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible,
+    };
+    // Apps = processes that own a visible, titled window.
+    unsafe extern "system" fn each(hwnd: HWND, data: LPARAM) -> BOOL {
+        let pids = &mut *(data as *mut Vec<u32>);
+        if IsWindowVisible(hwnd) != 0 && GetWindowTextLengthW(hwnd) > 0 {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid != 0 && !pids.contains(&pid) {
+                pids.push(pid);
+            }
+        }
+        1
+    }
+    let mut pids: Vec<u32> = Vec::new();
+    unsafe { EnumWindows(Some(each), &mut pids as *mut Vec<u32> as LPARAM) };
+    pids.into_iter().filter_map(process_name).collect()
+}
+
+#[cfg(windows)]
+fn process_name(pid: u32) -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len);
+        CloseHandle(h);
+        if ok == 0 {
+            return None;
+        }
+        let path = String::from_utf16_lossy(&buf[..len as usize]);
+        Some(Path::new(&path).file_stem()?.to_string_lossy().to_string())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn running_apps_raw() -> Vec<String> {
+    // GUI apps live inside .app bundles; name them by the bundle.
+    let Ok(out) = std::process::Command::new("/bin/ps").args(["-axo", "comm="]).output() else {
+        return vec![];
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let i = l.find(".app/Contents/MacOS/")?;
+            let bundle = &l[..i];
+            Some(bundle.rsplit('/').next()?.to_string())
+        })
+        .filter(|n| !n.contains("Helper"))
+        .collect()
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn running_apps_raw() -> Vec<String> {
+    use std::os::unix::fs::MetadataExt;
+    let me = std::fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(0);
+    let Ok(dir) = std::fs::read_dir("/proc") else { return vec![] };
+    dir.flatten()
+        .filter(|e| e.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit()))
+        .filter(|e| e.metadata().is_ok_and(|m| m.uid() == me))
+        .filter_map(|e| {
+            let exe = std::fs::read_link(e.path().join("exe")).ok()?;
+            let name = exe.file_name()?.to_string_lossy().trim_end_matches(" (deleted)").to_string();
+            // Skip shells and plumbing nobody opens links from.
+            const NOISE: &[&str] = &["sh", "bash", "dash", "zsh", "fish", "dbus-daemon", "systemd", "pipewire",
+                "wireplumber", "gvfsd", "at-spi-bus-launcher", "at-spi2-registryd", "xdg-desktop-portal",
+                "xdg-document-portal", "xdg-permission-store", "ssh-agent", "gpg-agent"];
+            (!NOISE.contains(&name.as_str()) && !exe.starts_with("/usr/libexec")).then_some(name)
+        })
+        .collect()
+}
+
 // ---------------------------------------------------------------- Windows
 
 #[cfg(windows)]

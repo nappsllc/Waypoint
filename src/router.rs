@@ -190,7 +190,14 @@ pub fn decide(
     let host = host_of(&url);
     let exists = |id: &str| known.iter().any(|k| k == id);
 
-    for (i, rule) in cfg.rules.iter().enumerate() {
+    // Site rules win over app rules; within each group the first match wins.
+    let ordered = cfg
+        .rules
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.kind != RuleKind::Source)
+        .chain(cfg.rules.iter().enumerate().filter(|(_, r)| r.kind == RuleKind::Source));
+    for (i, rule) in ordered {
         if rule.enabled && exists(&rule.target) && rule_matches(rule, &url, &host, source) {
             let reason = format!("Rule {}: {} \u{201c}{}\u{201d}", i + 1, kind_label(rule.kind), rule.pattern);
             return Decision { url, target: Some(rule.target.clone()), reason };
@@ -307,5 +314,17 @@ mod tests {
         let st = State::default();
         assert_eq!(decide(&cfg, &known, &st, "https://x.com", None, 0).target.as_deref(), Some("a"));
         assert_eq!(decide(&cfg, &known, &st, "https://y.com", None, 0).target.as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn site_rules_beat_app_rules() {
+        let mut cfg = Config::default();
+        cfg.rules = vec![rule(RuleKind::Source, "Slack", "a"), rule(RuleKind::Domain, "github.com", "b")];
+        let known = vec!["a".to_string(), "b".to_string()];
+        let st = State::default();
+        let d = decide(&cfg, &known, &st, "https://github.com/x", Some("slack.exe"), 0);
+        assert_eq!(d.target.as_deref(), Some("b"));
+        let d = decide(&cfg, &known, &st, "https://example.com", Some("slack.exe"), 0);
+        assert_eq!(d.target.as_deref(), Some("a"));
     }
 }
