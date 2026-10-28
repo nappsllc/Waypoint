@@ -15,6 +15,7 @@
   <a href="https://github.com/nappsllc/waypoint/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/nappsllc/waypoint/ci.yml?branch=main&style=flat-square&label=CI"></a>
   <a href="https://github.com/nappsllc/Waypoint/actions/workflows/badges.yml"><img alt="tests" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fnappsllc%2FWaypoint%2Fbadges%2Ftests.json&style=flat-square"></a>
   <a href="https://github.com/nappsllc/Waypoint/actions/workflows/badges.yml"><img alt="coverage" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fnappsllc%2FWaypoint%2Fbadges%2Fcoverage.json&style=flat-square"></a>
+  <a href="https://www.rust-lang.org"><img alt="Rust" src="https://img.shields.io/badge/built%20with-Rust-dea584?style=flat-square&logo=rust&logoColor=white"></a>
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square"></a>
   <a href="https://buymeacoffee.com/denis.platonov"><img alt="Buy me a coffee" src="https://raw.githubusercontent.com/pachadotdev/buymeacoffee-badges/main/bmc-yellow.svg"></a>
 </p>
