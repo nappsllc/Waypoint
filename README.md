@@ -1,52 +1,205 @@
-# Waypoint
+<p align="center">
+  <img src="assets/icon-256.png" alt="Waypoint" width="128" height="128">
+</p>
 
-Open every link in the right browser **and profile**: work links in the
-work Chrome profile, a client's tools in theirs, everything else wherever
-you pick. A tiny, dependency-free app for Windows, macOS and Linux, in the
-spirit of Browser Tamer.
+<h1 align="center">Waypoint</h1>
 
-- **Rules first.** Sites (domain, wildcard, contains, regex) and the app
-  the link came from (Outlook, Slack, Kiro, Cursor, Mabl…) send links to a
-  profile without asking.
-- **A picker otherwise.** One window with your browsers and profiles: click,
-  press 1–9, or use the arrows and Enter. Tick "Remember the choice for
-  github.com / Outlook" to make a rule on the spot.
+<p align="center">
+  <b>Open every link in the right browser and profile.</b><br>
+  Tiny, good-looking and open source. Windows, macOS and Linux.
+</p>
+
+<p align="center">
+  <a href="https://github.com/nappsllc/waypoint/releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/nappsllc/waypoint?sort=semver&style=flat-square&color=007ec6&label=release"></a>
+  <a href="https://github.com/nappsllc/waypoint/releases"><img alt="downloads" src="https://img.shields.io/github/downloads/nappsllc/waypoint/total?style=flat-square&color=44cc11&logo=github&label=Downloads"></a>
+  <a href="https://github.com/nappsllc/waypoint/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/nappsllc/waypoint/ci.yml?branch=main&style=flat-square&label=CI"></a>
+  <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square"></a>
+  <a href="https://buymeacoffee.com/denis.platonov"><img alt="Buy me a coffee" src="https://raw.githubusercontent.com/pachadotdev/buymeacoffee-badges/main/bmc-yellow.svg"></a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/picker.png" alt="The Waypoint picker: a tile per browser profile" width="666">
+</p>
+
+## Why I built it
+
+I live in a handful of browser profiles: my own, work, a couple of
+clients. Every link from Outlook, Slack, Kiro or Cursor landed in whichever
+browser happened to be the default, and then I copied it across by hand.
+Many times a day.
+
+What I wanted was simple: a link router that **uses no memory when it isn't
+doing anything**, is **lightweight**, **looks nice**, and **gets the job
+done**: the right profile, not just the right browser, sign-ins that stay
+together, and no fuss.
+
+I couldn't find one. What's out there is bloated (a whole browser engine
+running in the tray to show one list), ugly, or doesn't work: no profile
+support, broken on one of the three systems, or it loses track of a login
+halfway through. So I built my own.
+
+**Waypoint is about 1 MB, has no runtime dependencies, and isn't running at
+all until you click a link.** The OS starts it for the link. Waypoint
+either opens the link right away by your rules or shows the picker, then
+exits.
+
+| | Linux x86_64 (measured) |
+|---|---|
+| Program size | 1.1 MB, one file |
+| Memory while idle | **0 MB**: not running |
+| Picker open | 7.6 MB resident, 3.1 MB of it private |
+| Settings open | 8.5 MB resident, 4.2 MB private |
+| Optional tray icon | about 4 MB |
+
+On Windows an earlier build measured 642 KB for the exe and 4.7 MB of
+private memory with the picker open.
+
+## What it does
+
+- **Rules first.** You can route links by site, by part of the URL
+  (contains, starts with, ends with, a `*` pattern or a regex), or by the
+  app the link came from (Outlook, Slack, Kiro, Cursor, Mabl…). A matching
+  rule sends the link to its profile without asking.
+- **A picker otherwise.** Big tiles show each browser's icon with the
+  profile's picture on its corner, the profile's name and its e-mail. You
+  can group them by browser or list them A to Z, use the mouse or the
+  keyboard, and resize the window.
+- **Add a rule on the spot.** *Add rule…* in the picker builds one from
+  the link you're opening.
 - **Sign-ins stay together.** When an app starts a login (Kiro: kiro.dev →
-  Microsoft → AWS → `localhost` callback; Mabl: Microsoft → Okta), the whole
-  chain happens in one tab of the profile you chose. If the app opens another
-  login link a moment later, it follows the same profile.
-- **Clean links.** Outlook Safe Links and Google, Facebook, YouTube and Slack
-  redirects are unwrapped before routing.
-- **Tiny.** No toolkit and no runtime dependencies besides the OS: the UI is
-  drawn by Rustshot's own small window and control kit. About 1 MB, under
-  10 MB of memory, and nothing runs in the background: the app starts for a
-  link and exits.
+  Microsoft → AWS → a `localhost` callback; Mabl: Microsoft → Okta), the
+  whole chain stays in the profile you picked.
+- **Clean links.** Outlook Safe Links and Google, Facebook, YouTube and
+  Slack redirects are unwrapped first.
+- **Nice to look at.** Light and dark follow your system, with the Inter
+  font and Lucide icons. Everything is drawn by Waypoint's own tiny
+  renderer (from [Rustshot](https://github.com/nappsllc/rustshot)): no
+  web view, no GUI toolkit.
 
-## How it works
+## Install
 
-Waypoint registers as your default browser. When any app opens a
-link, the OS starts Waypoint with it:
+Get the file for your system from
+[Releases](https://github.com/nappsllc/waypoint/releases/latest).
+
+**Windows**
+
+- `waypoint-<version>-setup.exe`: the installer. It installs for your user
+  only (no admin) and opens Windows' Default apps page, where you click
+  *Set default* for Waypoint.
+- `waypoint-<version>-setup-unsigned.exe`: the same installer without a
+  code signature. SmartScreen asks once: *More info* → *Run anyway*.
+- `waypoint-<version>-windows-x64.exe`: the portable exe. Put it somewhere
+  permanent and open it.
+- Microsoft Store: coming.
+
+You don't need the Visual C++ runtime. The exe links the C runtime
+statically and uses only what Windows 10 and 11 already have.
+
+**macOS.** Open the `.dmg`, drag Waypoint to Applications and open it.
+
+**Linux (X11).** Install the `.deb`, or unpack the tarball and put
+`waypoint` on your PATH (for example `~/.local/bin`). It needs xdg-utils.
+
+## Getting started
+
+<img src="docs/screenshots/welcome.png" alt="The welcome screen" width="480" align="right">
+
+The first time you open Waypoint, a short welcome walks you through three
+steps:
+
+1. **Make Waypoint the default browser.** That's how links from other
+   apps reach it. On Windows this opens the Default apps page, on macOS
+   it shows the system's dialog, and on Linux it uses xdg-settings.
+   Settings can give the default back to your previous browser.
+2. **Your profiles.** Every browser and profile Waypoint found. Turn off
+   the ones you never want in the picker.
+3. **The picker.** Pick the tile size and the order.
+
+You can skip it, and open it again later with `waypoint --welcome`.
+
+<br clear="right">
+
+## The picker
+
+<img src="docs/screenshots/add-rule.png" alt="Add rule from the picker" width="480" align="right">
+
+When no rule decides, the picker opens in the middle of the screen your
+mouse is on. The top line shows the app the link came from (with its
+icon) and the link itself.
+
+| Key | Action |
+|---|---|
+| **1**–**9** | Open in that profile |
+| **← → ↑ ↓**, **Home**, **End** | Move between the tiles |
+| **Enter** | Open in the selected profile |
+| **Esc** | Cancel |
+| **Ctrl+C** (**⌘C**) | Copy the link |
+
+The buttons at the bottom left copy the link and open Settings.
+*Add rule…* opens a small form: *When* [Site is / URL contains / starts
+with / ends with / matches a pattern / matches a regex / App is] →
+*Open in* [profile]. It's filled in from the current link, and it tells
+you right away whether the rule matches. Choose *Add and open* and this
+link opens too.
+
+Drag the window's edge to resize it. The tiles reflow, and Waypoint
+remembers the size for next time.
+
+To get the picker even when a rule matches, hold **Shift** while you click
+the link.
+
+<br clear="right">
+
+## Rules and Settings
+
+<img src="docs/screenshots/profile.png" alt="A profile's page in Settings" width="480" align="right">
+
+Settings has a page for each profile. There you can:
+
+- **Show in the picker:** hide the profile without losing its rules.
+- **Use when no rule matches:** open links in this profile without asking.
+- **Rules:** add, switch off or delete rules. *Pick a running app…*
+  makes an *App is* rule from an app that's open right now.
+
+Rules are checked in this order:
 
 1. The link is unwrapped (Safe Links and the like).
-2. **Site rules**, top to bottom: the first match wins.
-3. **App rules**: the app that opened the link (the foreground window on
-   Windows, the Apple Event's sender on macOS, the parent process on Linux).
-4. **Sign-in follow**: a login page or `localhost` callback from the same app
-   within a few minutes goes to the profile used just before.
-5. The **fallback** profile, if you set one.
-6. Otherwise, the **picker**. Hold **Shift** while clicking a link to always
-   get the picker.
+2. **URL rules**, top to bottom. The first match wins.
+3. **App rules**: the app the link was clicked in. On Windows that's the
+   foreground window, on macOS the sender of the Apple Event, and on
+   Linux the parent process.
+4. **Sign-in follow**: a login page or `localhost` callback from the same
+   app within a few minutes goes to the profile used just before.
+5. The profile set for *when no rule matches*, if any.
+6. Otherwise, the picker.
 
-The link is passed to the browser byte for byte (OAuth `state` and
-signatures intact), and only `http`, `https` and `file` links are accepted.
+Waypoint passes the link to the browser byte for byte, so OAuth `state`
+values and signatures stay intact. It accepts only `http`, `https` and
+`file` links.
 
-Links you click *inside* a browser stay in that browser. To move one, hand
-it over with the `waypoint:` link (below).
+<br clear="right">
 
-## Moving a link from the browser
+### Logins that hop between apps
 
-Waypoint also handles `waypoint:<url>`. Make a bookmark with
-one of these as its address:
+Kiro, Cursor and Mabl send you through a chain of sign-in pages
+(Microsoft, Okta, AWS, then a `localhost` callback). Waypoint keeps the
+whole chain in one profile:
+
+1. Make an *App is* rule for the app (for example `kiro`), or just pick
+   the profile in the picker the first time.
+2. Leave *Keep sign-ins in one profile* on (Settings → General → Links).
+   Any login page or `localhost` callback the same app opens in the next
+   few minutes goes to the same profile.
+3. Add your company's sign-in hosts under *Login sites* if they aren't
+   there yet (`*.okta.com`, `login.microsoftonline.com`…).
+
+You don't need a proxy, and nothing is intercepted. It's just routing.
+
+## Moving a link that's already in a browser
+
+Links you click inside a browser stay in that browser. To send one
+elsewhere, Waypoint also opens `waypoint:<url>` links. Make a bookmark
+with one of these as its address:
 
 **Open this page elsewhere**
 
@@ -60,49 +213,74 @@ javascript:location.href='waypoint:'+location.href
 javascript:(()=>{addEventListener('click',e=>{const a=e.target.closest('a[href]');if(!a)return;e.preventDefault();e.stopImmediatePropagation();location.href='waypoint:'+a.href},{capture:true,once:true})})()
 ```
 
-The browser asks once whether to open Waypoint; tick "Always allow".
-The usual rules apply, then the picker.
+The browser asks once whether to open Waypoint; tick *Always allow*. The
+usual rules apply, then the picker.
 
-## Install
+## Tray icon (optional)
 
-Downloads are on the [Releases](https://github.com/nappsllc/waypoint/releases) page.
+<img src="docs/screenshots/settings.png" alt="Settings: Tray and Updates" width="480" align="right">
 
-- **Windows:**
-  - `waypoint-<version>-setup.exe`: the installer (per user, no admin).
-    It lists Waypoint as a browser and opens the Default apps page: click
-    *Set default* for Waypoint.
-  - `waypoint-<version>-setup-unsigned.exe`: the same installer without a
-    code signature (SmartScreen asks once: *More info* → *Run anyway*).
-  - `waypoint-<version>-windows-x64.exe`: the portable exe. Put it somewhere
-    permanent and run `waypoint-<version>-windows-x64.exe --register`, or
-    open Settings and click *Make default*.
-  - Microsoft Store: the `.msix` package (Store listing to come).
-- **macOS:** open the `.dmg`, drag Waypoint to Applications, open it and
-  click *Make default* in Settings (confirm macOS's dialog).
-- **Linux:** install the `.deb`, or unpack the tarball and put `waypoint` on
-  your PATH. Then run `waypoint --register` (xdg-utils). `--unregister`
-  restores the previous default browser.
+By default nothing runs in the background. If you'd like an icon anyway,
+turn on **Settings → General → Keep in tray**. Waypoint then starts at
+login and adds an icon to the notification area, menu bar or panel, with
+these items:
 
-Run it with no arguments for Settings.
+- **Open link from clipboard**: shows the picker for a link you copied.
+- **Settings…**
+- **Quit Waypoint**
+
+The icon costs about 4 MB. On macOS it also receives links directly, so
+they open a little faster. Turn the switch off and the icon and its login
+item are gone. On GNOME, the icon needs the AppIndicator extension.
+
+<br clear="right">
+
+## Updates
+
+Waypoint checks GitHub for a new release once a day, quietly, and tells
+you in Settings (and in the tray menu). **Nothing is installed until you
+click Update.** It then downloads the release and checks its SHA-256
+against the release's `SHA256SUMS`. Next it installs: the setup runs
+silently, or the portable exe, the macOS app or the Linux binary is
+replaced. Waypoint then restarts.
+
+- You can turn the daily check off in Settings → General → Updates, or
+  check by hand there or with `waypoint --check-update`.
+- The Microsoft Store version is updated by the Store.
+- A `.deb` install is updated by your package manager. For that one,
+  Waypoint opens the release page instead.
+
+Downloads come only from this repository's releases, over HTTPS, through
+your system's own `curl`.
+
+## Browsers it finds
+
+Waypoint finds these browsers, with all their profiles (name, account
+e-mail, picture and colour):
+
+- Chrome, Edge, Brave, Vivaldi, Opera, Opera GX, Chromium and Arc.
+- Firefox, Firefox Developer Edition, LibreWolf, Waterfox, Floorp and Zen.
+- Safari and Orion on macOS.
+- On Windows, anything else registered as a browser.
+- Linux Flatpaks.
+
+To add any other program, use Settings → General → Other browsers (`{url}`
+places the link in its arguments).
+
+## Command line
 
 ```
+waypoint                               Settings (the welcome the first time)
 waypoint <url>                         route a link (what the OS runs)
 waypoint --pick <url> [--source <app>] always show the picker
 waypoint --settings                    Settings
+waypoint --welcome                     the welcome again
 waypoint --register | --unregister     become / stop being the default browser
+waypoint --tray                        the tray icon (when Keep in tray is on)
+waypoint --check-update                is a newer version out?
 ```
 
-## Browsers found
-
-Chrome, Edge, Brave, Vivaldi, Opera, Opera GX, Chromium and Arc with all
-their profiles (name, account e-mail and profile colour); Firefox, Firefox
-Developer Edition, LibreWolf, Waterfox, Floorp and Zen with their profiles;
-Safari and Orion on macOS; and on Windows anything else registered as a
-browser. Add any other program
-under Settings → General → Other browsers (`{url}` places the link in its
-arguments).
-
-## Settings
+## Where settings live
 
 Everything is in one file, saved as you change it:
 
@@ -115,39 +293,59 @@ Everything is in one file, saved as you change it:
   "defaultTarget": null,
   "rules": [
     { "kind": "domain", "pattern": "atlassian.net", "target": "chrome:Profile 1", "enabled": true },
+    { "kind": "startsWith", "pattern": "github.com/acme", "target": "chrome:Profile 2", "enabled": true },
     { "kind": "source", "pattern": "outlook", "target": "chrome:Profile 1", "enabled": true }
   ],
   "followLogin": true,
   "followMinutes": 5,
   "unwrapLinks": true,
+  "pickerSize": "medium",
+  "pickerGroup": "browser",
+  "keepInTray": false,
+  "autoUpdate": true,
   "theme": "system"
 }
 ```
 
-Rule kinds: `domain` (the host or any subdomain), `wildcard` (`*` and `?`
-over the URL), `contains`, `regex` (case-insensitive) and `source` (the app's
-name, `*` allowed).
+Rule kinds:
+
+- `domain`: the host or any subdomain.
+- `contains`, `startsWith`, `endsWith`: part of the URL.
+- `wildcard`: `*` and `?` over the URL.
+- `regex`: case-insensitive.
+- `source`: the app's name, `*` allowed.
+
+## Privacy
+
+Waypoint sends nothing anywhere. The only network request it makes itself
+is the daily update check to GitHub, which you can turn off. Links go
+straight from your app to your browser.
 
 ## Build
 
-Rust 1.89 or newer.
+Rust 1.89 or newer. There are no crates besides the `windows` bindings.
 
 ```
 cargo build --release
 ```
 
 - Linux needs the X11 and Xrandr development headers.
-- macOS: `packaging/macos/bundle.sh` makes `target/Waypoint.app`, and
+- macOS: `packaging/macos/bundle.sh` makes `Waypoint.app`, and
   `packaging/macos/package.sh` the zip and dmg.
-- Packages: `packaging/linux/` (tarball, deb), `packaging/windows/`
-  (NSIS installer, MSIX). CI builds all of them on every push, and a `v*`
-  tag publishes a release (`.github/workflows/`).
-- Windows: the icon and version info are embedded when `rc.exe` (Windows SDK)
-  is found.
+- Packages: `packaging/linux/` builds the tarball and deb, and
+  `packaging/windows/` the NSIS installer and MSIX.
+- CI builds all of them on every push, and a `v*` tag publishes a release
+  (`.github/workflows/`).
+
+## More cool apps?
+
+Check out [powernapps.net](https://powernapps.net/?utm_source=waypoint&utm_medium=readme&utm_campaign=more_apps).
+Also by me: [Rustshot](https://github.com/nappsllc/rustshot), tiny
+screenshots, editing and video capture.
 
 ## License
 
-Apache-2.0. The window and drawing kit comes from
-[Rustshot](https://github.com/nappsllc/rustshot) (Apache-2.0). The Inter font
-and Lucide icons are under their own licenses: see `NOTICE` and
-`THIRD_PARTY_NOTICES.md`.
+Apache-2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). The window and drawing
+kit comes from [Rustshot](https://github.com/nappsllc/rustshot)
+(Apache-2.0). The Inter font (SIL OFL 1.1) and Lucide icons (ISC) are
+under their own licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

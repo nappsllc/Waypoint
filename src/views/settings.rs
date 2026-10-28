@@ -825,7 +825,7 @@ impl Settings {
             }
         }
         if !any {
-            note(ui, tok, "No rules yet. Add one, or tick \u{201c}Remember\u{201d} in the picker.");
+            note(ui, tok, "No rules yet. Add one here, or with Add rule in the picker.");
         }
         let (mut add, mut pick) = (false, false);
         hrow(ui, |ui| {
