@@ -70,6 +70,10 @@ Measured on release builds.
 - **Sign-ins stay together.** A rule can route every link its app opens
   for the next minute or two to the same profile, so a login that hops
   (Kiro: kiro.dev → AWS → Microsoft) stays in one place.
+- **Shift for the other account.** Hold **Shift** as you click any link,
+  even an app's *Sign in*, and the picker opens whatever the rules say.
+  Free and work accounts of the same app (Kiro, Claude…) each sign in to
+  their own profile, and the rest of that sign-in follows your pick.
 - **Clean links.** Outlook Safe Links and Google, Facebook, YouTube and
   Slack redirects are unwrapped first.
 - **Nice to look at.** Light and dark follow your system, with the Inter
@@ -147,7 +151,9 @@ Drag the window's edge to resize it. The tiles reflow, and Waypoint
 remembers the size for next time.
 
 To get the picker even when a rule matches, hold **Shift** while you click
-the link.
+the link. That's how you use another account: Shift+click an app's
+*Sign in*, pick the profile with that account, and the rest of the sign-in
+goes there too.
 
 <br clear="right">
 
