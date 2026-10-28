@@ -181,3 +181,124 @@ pub fn apply(os: f32) -> f32 {
     current().apply(os)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_auto_and_the_steps_only() {
+        assert_eq!(UiSize::parse("auto"), Some(UiSize::Auto));
+        assert_eq!(UiSize::parse(" AUTO "), Some(UiSize::Auto));
+        for n in STEPS {
+            assert_eq!(UiSize::parse(&n.to_string()), Some(UiSize::Pct(n)));
+            assert_eq!(UiSize::parse(&format!("{n}%")), Some(UiSize::Pct(n)));
+            assert_eq!(UiSize::parse(&format!("{n} %")), Some(UiSize::Pct(n)));
+        }
+        for bad in ["", "big", "0", "80", "110", "300", "-100", "1.5", "100.0", "%"] {
+            assert_eq!(UiSize::parse(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn toml_round_trip() {
+        assert_eq!(UiSize::Auto.to_toml(), "\"auto\"");
+        assert_eq!(UiSize::Pct(125).to_toml(), "125");
+        for s in std::iter::once(UiSize::Auto).chain(STEPS.map(UiSize::Pct)) {
+            let t = s.to_toml();
+            assert_eq!(UiSize::parse(t.trim_matches('"')), Some(s));
+        }
+    }
+
+    /// The UI scale is the monitor's OS scale times the setting, per
+    /// monitor: mixed DPI keeps its per-monitor ratio.
+    #[test]
+    fn effective_scale_per_monitor() {
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-5;
+        assert!(near(UiSize::Auto.apply(1.0), 1.0));
+        assert!(near(UiSize::Auto.apply(1.5), 1.5));
+        assert!(near(UiSize::Pct(90).apply(1.0), 0.9), "90 on a 100 % laptop shrinks 10 %");
+        assert!(near(UiSize::Pct(150).apply(3.0), 4.5), "150 on an 8K at 300 %");
+        assert!(near(UiSize::Pct(200).apply(4.0), 8.0));
+        assert!(near(UiSize::Pct(75).apply(1.0), 0.75));
+        // The OS scale keeps its old clamp (below 100 % and above 400 %).
+        assert!(near(UiSize::Pct(100).apply(0.5), 1.0));
+        assert!(near(UiSize::Pct(100).apply(6.0), 4.0));
+        // Mixed DPI: a 100 % and a 200 % monitor at 125 %.
+        let s = UiSize::Pct(125);
+        let (a, b) = (s.apply(1.0), s.apply(2.0));
+        assert!(near(a, 1.25) && near(b, 2.5) && near(b / a, 2.0));
+        assert!(near(UiSize::Pct(100).apply(1.75), UiSize::Auto.apply(1.75)), "100 % is Auto's size");
+        // Every product stays within the drawing range.
+        for os in [1.0, 1.25, 2.0, 3.0, 4.0] {
+            for n in STEPS {
+                let s = UiSize::Pct(n).apply(os);
+                assert_eq!(clamp(s), s, "{n} % at {os}");
+            }
+        }
+        assert_eq!(clamp(f32::NAN), 1.0);
+        assert_eq!(clamp(0.1), MIN_SCALE);
+    }
+
+    #[test]
+    fn stepping_goes_through_the_list() {
+        use UiSize::*;
+        assert_eq!(Auto.bigger(), Pct(125), "from Auto's 100 %");
+        assert_eq!(Auto.smaller(), Pct(90));
+        assert_eq!(Pct(75).smaller(), Pct(75), "the smallest stays");
+        assert_eq!(Pct(200).bigger(), Pct(200), "the largest stays");
+        let mut s = Pct(75);
+        let mut seen = vec![s.pct()];
+        while s.bigger() != s {
+            s = s.bigger();
+            seen.push(s.pct());
+        }
+        assert_eq!(seen, STEPS);
+        while s.smaller() != s {
+            s = s.smaller();
+        }
+        assert_eq!(s, Pct(75));
+    }
+
+    #[test]
+    fn dropdown_indices() {
+        assert_eq!(LABELS[0].get(), "Auto");
+        for (i, n) in STEPS.iter().enumerate() {
+            assert_eq!(LABELS[i + 1].get(), format!("{n} %"));
+        }
+        for i in 0..LABELS.len() {
+            assert_eq!(UiSize::from_index(i).index(), i);
+        }
+        assert_eq!(UiSize::from_index(99), UiSize::Auto);
+        assert_eq!(UiSize::Pct(100).index(), 3);
+    }
+
+    /// The process-wide scale clamps the OS scale like the overlay does.
+    #[test]
+    fn process_wide_apply_clamps_like_the_overlay() {
+        set(UiSize::Pct(125));
+        for os in [0.5, 1.0, 1.75, 4.0, 6.0] {
+            assert_eq!(apply(os), UiSize::Pct(125).apply(os), "{os}");
+        }
+        assert_eq!(apply(6.0), 5.0);
+        assert_eq!(apply(0.5), 1.25);
+    }
+
+    /// The file's value only fills in a size nothing has set.
+    #[test]
+    fn init_does_not_overwrite_a_set_size() {
+        assert_eq!(current(), UiSize::Auto);
+        init(UiSize::Pct(90));
+        assert_eq!(current(), UiSize::Pct(90), "nothing set it yet");
+        init(UiSize::Pct(150));
+        assert_eq!(current(), UiSize::Pct(90), "already set");
+        set(UiSize::Auto);
+        init(UiSize::Pct(150));
+        assert_eq!(current(), UiSize::Auto, "an explicit Auto is a value too");
+    }
+
+    #[test]
+    fn describes_itself() {
+        assert_eq!(UiSize::Auto.describe(), "UI size Auto");
+        assert_eq!(UiSize::Pct(150).describe(), "UI size 150 %");
+    }
+}

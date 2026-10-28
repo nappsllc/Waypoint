@@ -598,3 +598,188 @@ fn order_items(chars: &[char], rtl: bool) -> Vec<char> {
     flat(runs.into_iter().flat_map(|(_, v)| v).collect())
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn font() -> AnnotFont {
+        AnnotFont::load().expect("annotation font")
+    }
+
+    fn lit(text: &str, px: f32) -> usize {
+        let f = font();
+        let (w, h, _) = f.measure(text, px);
+        let (w, h) = (w as u32 + 40, h as u32 + 20);
+        let mut d = vec![0u8; (w * h * 4) as usize];
+        f.render(&mut Surf::new(&mut d, w, h), text, px, Pt::new(10.0, 5.0), C4::rgb(255, 255, 255));
+        d.as_chunks::<4>().0.iter().filter(|p| p[0] > 64).count()
+    }
+
+    #[test]
+    fn renders_every_script() {
+        for s in ["Hello, world", "Привет, мир", "مرحبا بالعالم", "你好世界"] {
+            let n = lit(s, 24.0);
+            assert!(n > 30, "{s:?}: only {n} lit pixels");
+        }
+    }
+
+    #[test]
+    fn measure_is_monotonic_in_length() {
+        let f = font();
+        for s in ["Annotation text", "Привет, мир", "Mixed: abc 123 xyz"] {
+            let mut prev = 0.0f32;
+            let mut end = 0;
+            for (i, ch) in s.char_indices() {
+                end = i + ch.len_utf8();
+                let w = f.line_width(&s[..end], 20.0);
+                assert!(w >= prev, "{s:?} up to {end}: {w} < {prev}");
+                prev = w;
+            }
+            assert!(prev > 20.0 && end == s.len(), "{s:?}: {prev}");
+        }
+    }
+
+    /// The caret: after the prefix in left-to-right text; in Hebrew and
+    /// Arabic (Windows: Uniscribe) it starts at the right and moves left.
+    #[test]
+    fn the_caret_follows_the_text_direction() {
+        let f = font();
+        let ltr = "Hello";
+        for i in 0..=ltr.len() {
+            let want = f.line_width(&ltr[..i], 24.0);
+            assert!((f.caret_x(ltr, i, 24.0) - want).abs() <= 1.0, "{i}");
+        }
+        assert_eq!(f.caret_x(ltr, 99, 24.0), f.caret_x(ltr, ltr.len(), 24.0), "past the end: the end");
+        #[cfg(windows)]
+        for rtl in ["\u{5e9}\u{5dc}\u{5d5}\u{5dd}", "\u{645}\u{631}\u{62d}\u{628}\u{627}"] {
+            let w = f.line_width(rtl, 24.0);
+            let xs: Vec<f32> = rtl.char_indices().map(|(i, _)| i).chain([rtl.len()]).map(|i| f.caret_x(rtl, i, 24.0)).collect();
+            assert!((xs[0] - w).abs() <= 2.0, "the start is at the right: {xs:?} of {w}");
+            assert!(xs[xs.len() - 1].abs() <= 2.0, "the end is at the left: {xs:?}");
+            assert!(xs.windows(2).all(|p| p[1] <= p[0]), "moves left: {xs:?}");
+        }
+    }
+
+    #[test]
+    fn metrics_scale_with_size() {
+        let f = font();
+        let (a, b) = (f.metrics(12.0), f.metrics(36.0));
+        assert!(a.ascent > 5.0 && a.descent > 0.5, "{a:?}");
+        assert!(b.line_height > a.line_height * 2.5, "{a:?} {b:?}");
+        assert!(a.line_height >= 12.0 * 1.1);
+        let (w1, h1, _) = f.measure("ab\ncdef", 20.0);
+        let (w2, h2, _) = f.measure("cdef", 20.0);
+        assert_eq!(w1, w2);
+        assert_eq!(h1, 2.0 * h2);
+    }
+
+    #[test]
+    fn clipped_render_matches_full_render() {
+        // A window over part of the text paints what the full surface has
+        // there, in every style.
+        let base = font();
+        let styles = [
+            TextFmt::default(),
+            TextFmt { bold: true, italic: true, underline: true, strike: true, ..Default::default() },
+            TextFmt { family: Family::Serif, align: Align::Center, underline: true, ..Default::default() },
+            TextFmt { family: Family::Mono, align: Align::Right, strike: true, ..Default::default() },
+        ];
+        for fmt in styles {
+            let f = base.styled(fmt);
+            let (w, h) = (200u32, 60u32);
+            let mut full = vec![0u8; (w * h * 4) as usize];
+            let c = C4::new(250, 60, 20, 210);
+            f.render(&mut Surf::new(&mut full, w, h), "Hello Wy\nПривет", 20.0, Pt::new(7.3, 4.6), c);
+            let (cx, cy, cw, ch) = (31u32, 9u32, 50u32, 30u32);
+            let mut win = vec![0u8; (cw * ch * 4) as usize];
+            f.render(
+                &mut Surf::with_origin(&mut win, cw, ch, cx as i32, cy as i32, crate::raster::Order::Rgba),
+                "Hello Wy\nПривет",
+                20.0,
+                Pt::new(7.3, 4.6),
+                c,
+            );
+            for y in 0..ch {
+                for x in 0..cw {
+                    let a = ((y * cw + x) * 4) as usize;
+                    let b = (((y + cy) * w + x + cx) * 4) as usize;
+                    assert_eq!(win[a..a + 4], full[b..b + 4], "{fmt:?} ({x}, {y})");
+                }
+            }
+            assert!(win.iter().any(|&v| v != 0));
+        }
+    }
+
+    /// `text` rendered white on black with `fmt` (its own box).
+    fn shot(fmt: TextFmt, text: &str) -> Vec<u8> {
+        let f = font().styled(fmt);
+        let (w, h) = (260u32, 110u32);
+        let mut d = vec![0u8; (w * h * 4) as usize];
+        f.render(&mut Surf::new(&mut d, w, h), text, 28.0, Pt::new(12.0, 8.0), C4::rgb(255, 255, 255));
+        d.as_chunks::<4>().0.iter().map(|p| p[0]).collect()
+    }
+
+    /// Every style draws differently from plain text: bold more ink,
+    /// italic leaning (more ink to the right at the top), underline and
+    /// strikethrough a full-width row, the other families other glyphs.
+    #[test]
+    fn styles_change_the_pixels() {
+        let text = "Hamburger";
+        let plain = shot(TextFmt::default(), text);
+        let ink = |v: &[u8]| v.iter().map(|&p| p as u64).sum::<u64>();
+        let differs = |a: &[u8], b: &[u8]| a.iter().zip(b).filter(|(x, y)| x != y).count();
+        let bold = shot(TextFmt { bold: true, ..Default::default() }, text);
+        assert!(ink(&bold) > ink(&plain) * 11 / 10, "bold has more ink: {} vs {}", ink(&bold), ink(&plain));
+        let italic = shot(TextFmt { italic: true, ..Default::default() }, text);
+        assert!(differs(&italic, &plain) > 200, "italic differs");
+        for fmt in [TextFmt { underline: true, ..Default::default() }, TextFmt { strike: true, ..Default::default() }] {
+            let v = shot(fmt, text);
+            // A row lit across most of the word's width that plain lacks.
+            let w = 260usize;
+            let row = (0..110usize).find(|&y| {
+                let lit = |img: &[u8]| (12..12 + 100).filter(|&x| img[y * w + x] > 128).count();
+                lit(&v) >= 95 && lit(&plain) < 60
+            });
+            assert!(row.is_some(), "{fmt:?}: no line across the text");
+        }
+        for fam in [Family::Serif, Family::Mono] {
+            let v = shot(TextFmt { family: fam, ..Default::default() }, text);
+            assert!(differs(&v, &plain) > 200, "{fam:?} draws another face");
+        }
+    }
+
+    /// Lines line up left, centered or right within the widest one; the
+    /// caret follows.
+    #[test]
+    fn alignment_moves_shorter_lines() {
+        let base = font();
+        let text = "a long first line\nshort";
+        let (w, _, m) = base.measure(text, 20.0);
+        let sw = base.line_width("short", 20.0);
+        for (align, want) in [(Align::Left, 0.0), (Align::Center, ((w - sw) / 2.0).round()), (Align::Right, (w - sw).round())] {
+            let f = base.styled(TextFmt { align, ..Default::default() });
+            let at = f.caret_at(text, text.len() - 5, 20.0);
+            assert_eq!(at, Pt::new(want, m.line_height), "{align:?}");
+            assert_eq!(f.caret_at(text, 0, 20.0), Pt::new(0.0, 0.0), "the widest line starts at 0");
+        }
+    }
+
+    #[test]
+    fn style_words_round_trip() {
+        let f = TextFmt { bold: true, strike: true, family: Family::Mono, ..Default::default() };
+        assert_eq!(f.style_id(), "bold,strike");
+        assert_eq!(TextFmt { family: Family::Mono, ..Default::default() }.with_style("bold, strike nonsense"), f);
+        assert_eq!(TextFmt::default().style_id(), "");
+        assert!(TextFmt::default().is_plain() && !f.is_plain());
+        for fam in Family::ALL {
+            assert_eq!(Family::from_id(fam.id()), Some(fam));
+            assert!(!fam.label().is_empty());
+        }
+        for a in Align::ALL {
+            assert_eq!(Align::from_id(a.id()), Some(a));
+        }
+        let keys: std::collections::BTreeSet<u32> =
+            [TextFmt::default(), f, TextFmt { italic: true, ..Default::default() }, TextFmt { align: Align::Right, ..Default::default() }].iter().map(TextFmt::key).collect();
+        assert_eq!(keys.len(), 4);
+    }
+}

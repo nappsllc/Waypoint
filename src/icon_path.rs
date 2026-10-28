@@ -624,3 +624,71 @@ pub fn draw_icon(fb: &mut Fb, name: &str, x: f32, y: f32, size: f32, c: C4) {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_numbers() {
+        let mut t = Tok { s: b" 1.5.5-2,.25", i: 0 };
+        assert_eq!(t.num(), Some(1.5));
+        assert_eq!(t.num(), Some(0.5));
+        assert_eq!(t.num(), Some(-2.0));
+        assert_eq!(t.num(), Some(0.25));
+        assert_eq!(t.num(), None);
+    }
+
+    #[test]
+    fn relative_lines_and_close() {
+        let p = parse_path("m2 2 3 0v3h-3z").unwrap();
+        assert_eq!(p.len(), 1);
+        let v: Vec<(f32, f32)> = p[0].iter().map(|q| (q.x, q.y)).collect();
+        assert_eq!(v, vec![(2.0, 2.0), (5.0, 2.0), (5.0, 5.0), (2.0, 5.0), (2.0, 2.0)]);
+    }
+
+    #[test]
+    fn dot_subpath_is_kept() {
+        let p = parse_path("M12 8h.01").unwrap();
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].len(), 2);
+    }
+
+    #[test]
+    fn arc_semicircle_bulges_upward() {
+        let p = parse_path("M0 12A12 12 0 0 1 24 12").unwrap();
+        let v = &p[0];
+        let last = v.last().unwrap();
+        assert!((last.x - 24.0).abs() < 1e-3 && (last.y - 12.0).abs() < 1e-3);
+        for q in v {
+            let r = (q.x - 12.0).hypot(q.y - 12.0);
+            assert!((r - 12.0).abs() < 0.05, "r = {r}");
+        }
+        assert!(v.iter().any(|q| q.y < 0.5), "sweep=1 in y-down goes through the top");
+    }
+
+    #[test]
+    fn every_icon_parses_inside_grid() {
+        for (name, _) in ICONS {
+            let pl = polylines(name).unwrap_or_else(|| panic!("{name} failed to parse"));
+            assert!(!pl.is_empty(), "{name} is empty");
+            for p in pl.iter().flatten() {
+                assert!(
+                    (-0.6..=24.6).contains(&p.x) && (-0.6..=24.6).contains(&p.y),
+                    "{name}: {p:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn draw_icon_lights_pixels() {
+        let mut d = vec![0u8; 20 * 20 * 4];
+        for p in d.as_chunks_mut::<4>().0 {
+            p[3] = 255;
+        }
+        draw_icon(&mut Fb::new(&mut d, 20), "x", 0.0, 0.0, 20.0, C4::rgb(255, 255, 255));
+        let lit = d.as_chunks::<4>().0.iter().filter(|p| p[0] > 128).count();
+        assert!(lit > 20, "only {lit} lit pixels");
+        assert!(d[(10 * 20 + 10) * 4] > 200, "centre of the X is stroked");
+    }
+}

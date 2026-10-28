@@ -87,3 +87,16 @@ impl PixBuf {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn png_round_trips() {
+        let mut p = PixBuf::from_pixel(3, 2, [10, 20, 30, 255]);
+        p.as_raw_mut()[4..8].copy_from_slice(&[200, 100, 50, 128]);
+        let back = PixBuf::from_png(&p.to_png().unwrap()).unwrap();
+        assert_eq!(back, p);
+        assert!(PixBuf::from_png(b"not a png").is_err());
+    }
+}

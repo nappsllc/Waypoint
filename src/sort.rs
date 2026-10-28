@@ -100,3 +100,40 @@ fn sorted_indices(n: usize, less: &mut dyn FnMut(usize, usize) -> bool) -> Vec<u
     a
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sorts_like_std_and_stays_stable() {
+        let mut s = 0x1234_5678u64;
+        let mut rng = || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s
+        };
+        for n in [0, 1, 2, 3, 19, 20, 21, 39, 40, 41, 100, 1000, 4097] {
+            for range in [3u64, 1000, u64::MAX] {
+                // (key, original index): stability shows in the index order.
+                let v: Vec<(u64, usize)> = (0..n).map(|i| (rng() % range, i)).collect();
+                let mut want = v.clone();
+                want.sort_by_key(|p| p.0);
+                let mut got = v.clone();
+                by_key(&mut got, |p| p.0);
+                assert_eq!(got, want, "by_key n {n} range {range}");
+                let mut got = v.clone();
+                by(&mut got, |a, b| b.0.cmp(&a.0));
+                let mut want_rev = v.clone();
+                want_rev.sort_by_key(|p| std::cmp::Reverse(p.0));
+                assert_eq!(got, want_rev, "by n {n}");
+                let mut got: Vec<u64> = v.iter().map(|p| p.0).collect();
+                sort(&mut got);
+                assert!(got.windows(2).all(|w| w[0] <= w[1]));
+            }
+        }
+        let mut strs = vec!["b".to_string(), "a".into(), "c".into(), "a".into()];
+        sort(&mut strs);
+        assert_eq!(strs, ["a", "a", "b", "c"]);
+    }
+}

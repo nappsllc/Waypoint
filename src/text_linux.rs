@@ -490,3 +490,25 @@ impl Face {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// fontconfig is asked in the UI language, so a CJK collection gives
+    /// that language's face (the Han forms differ).
+    #[test]
+    fn fallbacks_ask_in_the_ui_language() {
+        assert_eq!(fc_lang_of("zh-Hans"), "zh-cn");
+        assert_eq!(fc_lang_of("zh-Hant"), "zh-tw");
+        assert_eq!(fc_lang_of("ja"), "ja");
+        assert_eq!(fc_lang_of("pt-BR"), "pt");
+        // A collection's face for the language (when Noto CJK is here).
+        let (Some(sc), Some(tc)) = (fc_match_face("sans-serif:charset=4e2d:lang=zh-cn"), fc_match_face("sans-serif:charset=4e2d:lang=zh-tw")) else {
+            eprintln!("skipping: no fontconfig");
+            return;
+        };
+        if sc.0 == tc.0 && sc.0.contains("CJK") && sc.0.ends_with(".ttc") {
+            assert_ne!(sc.1, tc.1, "{sc:?} {tc:?}: another face of the collection");
+        }
+    }
+}

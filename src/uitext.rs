@@ -234,3 +234,227 @@ fn raster(font: &UiFont, s: &str, px: f32, rtl: bool, w: f32) -> Run {
     Run { x0: x0 + c0 as i32, y0: y0 + r0 as i32, w: tw, a: t }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fonts::UI;
+
+    fn lit(s: &str, px: f32) -> (usize, f32, (i32, i32, i32, i32)) {
+        let mut n = 0;
+        let mut b = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+        let w = draw(&UI, s, px, 10.0, 10.0, &mut |x, y, c| {
+            if c > 0.3 {
+                n += 1;
+                b = (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y));
+            }
+        });
+        (n, w, b)
+    }
+
+    #[test]
+    fn only_strings_with_missing_glyphs_fall_back() {
+        assert!(!needed(&UI, "Save as\u{2026} \u{00d7}"));
+        assert!(!needed(&UI, "Größe"));
+        assert!(!needed(&UI, "Сохранить"));
+        assert!(needed(&UI, "الحفظ"));
+        assert!(needed(&UI, "保存"));
+    }
+
+    /// Every script draws something on the OS stack, about as tall as
+    /// the baked font's text and on its baseline, and a redraw is a hit.
+    #[test]
+    fn scripts_render_and_cache() {
+        if cfg!(target_os = "linux") && std::process::Command::new("fc-match").arg("-v").output().is_err() {
+            eprintln!("skipping: no fontconfig");
+            return;
+        }
+        let (_, _, base) = {
+            let mut b = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+            UI.draw("Hxg", 20.0, 10.0, 10.0, |x, y, c| {
+                if c > 0.3 {
+                    b = (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y));
+                }
+            });
+            (0, 0.0, b)
+        };
+        for s in ["Größe ändern", "Сохранить", "Αποθήκευση", "שמור", "حفظ الصورة", "保存截图", "スクリーンショット", "저장", "บันทึก", "सहेजें"] {
+            // (Linux finds the fonts in the background.)
+            crate::text::prefetch_fonts(s);
+            crate::text::wait_fonts();
+            let (n, w, b) = lit(s, 20.0);
+            if n == 0 && cfg!(target_os = "linux") {
+                eprintln!("no font for {s} here");
+                continue;
+            }
+            assert!(n > 20 && w > 10.0, "{s}: {n} px, width {w}");
+            // Within a few px of the baked text's vertical extent.
+            assert!(b.1 >= base.1 - 6 && b.3 <= base.3 + 7, "{s}: rows {}..{} vs {}..{}", b.1, b.3, base.1, base.3);
+            assert!(cache().find(s, 20.0, false).is_some_and(|e| e.run.is_some()), "{s}: cached");
+            let again = lit(s, 20.0);
+            assert_eq!(again.0, n, "{s}: same pixels from the cache");
+        }
+    }
+
+    /// Arabic joins when drawn whole: a word is narrower than its letters
+    /// drawn one by one (isolated forms). Windows and macOS shape; Linux
+    /// has no shaper (see the module notes).
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn arabic_joins_when_drawn_whole() {
+        let word = "\u{628}\u{628}\u{628}\u{628}";
+        let one = width(&UI, "\u{628}", 20.0);
+        let w = width(&UI, word, 20.0);
+        assert!(w < one * 4.0 - 2.0, "joined {w} vs isolated {}", one * 4.0);
+    }
+
+    /// Eviction keeps what is in use: strings measured every "frame" stay
+    /// while more than the cache holds stream past; and the bytes stay
+    /// bounded.
+    #[test]
+    fn cache_keeps_recently_used() {
+        let mut c = Cache::default();
+        let e = |s: String| Entry { s, px: 1.0f32.to_bits(), rtl: false, w: 1.0, run: None, used: 0 };
+        for i in 0..20 {
+            c.insert(e(format!("hot {i}")));
+        }
+        for n in 0..3 * MAX_ENTRIES {
+            for i in 0..20 {
+                assert!(c.find(&format!("hot {i}"), 1.0, false).is_some(), "hot {i} kept after {n}");
+            }
+            c.insert(e(format!("cold {n}")));
+            assert!(c.entries.len() <= MAX_ENTRIES && c.bytes <= MAX_BYTES);
+        }
+        let big = Entry { run: Some(Run { x0: 0, y0: 0, w: 1, a: vec![0; MAX_BYTES / 3] }), ..e("big".into()) };
+        c.insert(big);
+        c.insert(Entry { run: Some(Run { x0: 0, y0: 0, w: 1, a: vec![0; MAX_BYTES / 3] }), ..e("big2".into()) });
+        c.insert(Entry { run: Some(Run { x0: 0, y0: 0, w: 1, a: vec![0; MAX_BYTES / 3] }), ..e("big3".into()) });
+        assert!(c.bytes <= MAX_BYTES, "{}", c.bytes);
+    }
+
+    /// A preview of the scripts beside baked text (RUSTSHOT_PREVIEW_DIR).
+    #[test]
+    fn preview_scripts() {
+        use crate::uifb::{Fb, C4};
+        let (w, h) = (640u32, 300u32);
+        let mut img = crate::pixbuf::PixBuf::from_pixel(w, h, [32, 33, 38, 255]);
+        let mut fb = Fb::new(img.as_raw_mut(), w as usize);
+        let lines = [
+            "Save as  Größe ändern  Ελληνικά",
+            "Save as  Сохранить как  Українська",
+            "Save as  保存截图  スクリーンショット  저장",
+            "Save as  حفظ الصورة  שמור בשם",
+            "Save as  บันทึกภาพ  सहेजें",
+        ];
+        for (i, l) in lines.iter().enumerate() {
+            let y = 14.0 + i as f32 * 56.0;
+            fb.fill_rect(10, y as i32 + 15, 620, 1, C4::rgb(90, 60, 60)); // the baked baseline
+            fb.draw_text(&UI, 19.0, "Save as", 14.0, y, C4::rgb(236, 238, 243));
+            let x = 14.0 + UI.width("Save as  ", 19.0);
+            fb.draw_text(&UI, 19.0, &l["Save as  ".len()..], x, y, C4::rgb(236, 238, 243));
+            fb.draw_text(&UI, 12.5, l, 14.0, y + 28.0, C4::rgb(180, 186, 200));
+        }
+        crate::ui::preview::save("uitext_scripts.png", &img);
+    }
+
+    #[test]
+    fn widths_follow_length() {
+        let a = width(&UI, "Größe", 14.0);
+        let b = width(&UI, "Größe Größe", 14.0);
+        assert!(a > 10.0 && b > a * 1.7, "{a} {b}");
+    }
+
+    #[test]
+    fn visual_order_reverses_rtl_runs() {
+        use crate::text::visual_order;
+        let s = |v: Vec<char>| v.into_iter().collect::<String>();
+        assert_eq!(s(visual_order("abc", false)), "abc");
+        assert_eq!(s(visual_order("אבג", false)), "גבא");
+        assert_eq!(s(visual_order("אב 12 גד", false)), "דג 12 בא");
+        assert_eq!(s(visual_order("abc", true)), "abc");
+        assert_eq!(s(visual_order("שמור (file.png)", true)), "(file.png) רומש");
+        assert_eq!(s(visual_order("[אב]", true)), "[בא]");
+    }
+
+    #[test]
+    fn visual_order_keeps_isolates_whole() {
+        use crate::text::visual_order;
+        let s = |v: Vec<char>| v.into_iter().collect::<String>();
+        // The format characters themselves are left out.
+        assert_eq!(s(visual_order("\u{2066}12 × 34\u{2069}", false)), "12 × 34");
+        assert_eq!(s(visual_order("\u{2066}12 × 34\u{2069}", true)), "12 × 34");
+        assert_eq!(s(visual_order("אב \u{2066}12 × 34\u{2069} גד", true)), "דג 12 × 34 בא");
+        // An isolate moves as one neutral, ordered inside on its own.
+        assert_eq!(s(visual_order("ab \u{2067}אב גד\u{2069} cd", false)), "ab דג בא cd");
+        assert_eq!(s(visual_order("אב \u{2066}x (y)\u{2069}", true)), "x (y) בא");
+        assert_eq!(s(visual_order("\u{2068}אב\u{2069} cd", false)), "בא cd", "first strong: right to left");
+        // Unclosed, nested, and other controls.
+        assert_eq!(s(visual_order("אב \u{2066}1 \u{2067}גד\u{2069} 2", true)), "1 דג 2 בא");
+        assert_eq!(s(visual_order("\u{200F}a\u{202A}b\u{202C}", false)), "ab");
+    }
+
+    /// Bidi isolates (round number pairs in a right-to-left language)
+    /// draw nothing and take no room, on the baked font and on every OS
+    /// stack, and order the pair as a whole: as an embedding does there
+    /// (GDI/Uniscribe, CoreText), so `12 × 34` after Hebrew stays `12 × 34`.
+    #[test]
+    fn bidi_isolates_are_invisible_and_keep_a_pair_in_order() {
+        if cfg!(target_os = "linux") && std::process::Command::new("fc-match").arg("-v").output().is_err() {
+            eprintln!("skipping: no fontconfig");
+            return;
+        }
+        let iso = "\u{2066}1180 × 760\u{2069}";
+        // The baked font: skipped (no .notdef box, no width).
+        assert!(!needed(&UI, iso));
+        assert_eq!(UI.width(iso, 13.0), UI.width("1180 × 760", 13.0));
+        let px = |s: &str| {
+            let mut v = Vec::new();
+            UI.draw(s, 13.0, 0.0, 0.0, |x, y, c| v.push((x, y, (c * 255.0) as u8)));
+            v
+        };
+        assert_eq!(px(iso), px("1180 × 760"));
+        // The OS stacks: no width of their own...
+        for rtl in [false, true] {
+            let f = UiFace::new(rtl);
+            // (Within float rounding: Linux sums its runs in another order.)
+            let (a, b) = (f.width(&format!("Größe {iso}"), 20.0), f.width("Größe 1180 × 760", 20.0));
+            assert!((a - b).abs() < 0.01, "rtl {rtl}: {a} vs {b}");
+        }
+        // ...and the pair in order after right-to-left letters.
+        let he = "\u{05e9}\u{05de}\u{05d5}\u{05e8}";
+        crate::text::prefetch_fonts(he);
+        crate::text::wait_fonts();
+        let f = UiFace::new(true);
+        let ras = |s: &str| {
+            let mut v = Vec::new();
+            f.draw(s, 20.0, Pt::new(0.0, 0.0), (-50, -50, 400, 80), &mut |x, y, c| v.push((x, y, (c * 255.0) as u8)));
+            v.sort_unstable();
+            v
+        };
+        // Ink columns in runs (glyphs a few px apart): the narrow `1`, the
+        // `×`, the wide `2222` from the left when the pair keeps its order.
+        let runs = |v: &[(i32, i32, u8)]| {
+            let mut xs: Vec<i32> = v.iter().filter(|p| p.2 > 100).map(|p| p.0).collect();
+            xs.sort_unstable();
+            xs.dedup();
+            let mut out: Vec<(i32, i32)> = Vec::new();
+            for x in xs {
+                match out.last_mut() {
+                    Some(r) if x - r.1 <= 3 => r.1 = x,
+                    _ => out.push((x, x)),
+                }
+            }
+            out
+        };
+        let in_order = |v: &[(i32, i32, u8)]| {
+            let r = runs(v);
+            r.len() >= 3 && r[0].1 - r[0].0 < r[2].1 - r[2].0
+        };
+        let isolated = ras(&format!("{he} \u{2066}1 × 2222\u{2069}"));
+        assert!(in_order(&isolated), "{:?}", runs(&isolated));
+        assert_eq!(isolated, ras(&format!("{he} \u{202A}1 × 2222\u{202C}")), "as an embedding orders it");
+        if !cfg!(target_os = "linux") {
+            // (Linux's simplified order keeps digits left to right anyway.)
+            assert!(!in_order(&ras(&format!("{he} 1 × 2222"))), "without: the pair reversed");
+        }
+    }
+}

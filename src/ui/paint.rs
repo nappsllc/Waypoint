@@ -315,3 +315,42 @@ pub fn contain(img: (u32, u32), r: FRect, max_up: f32) -> FRect {
     FRect { x: (r.x + (r.w - w) / 2.0).round(), y: (r.y + (r.h - h) / 2.0).round(), w, h }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blit_copies_and_scales() {
+        let mut d = vec![0u8; 8 * 8 * 4];
+        let img = PixBuf::from_pixel(4, 4, [200, 100, 50, 255]);
+        let mut f = Fb::new(&mut d, 8);
+        let r = FRect { x: 2.0, y: 2.0, w: 4.0, h: 4.0 };
+        blit(&mut f, &img, r, r, 0.0);
+        assert_eq!(&d[(3 * 8 + 3) * 4..(3 * 8 + 3) * 4 + 4], &[200, 100, 50, 255]);
+        assert_eq!(&d[..4], &[0, 0, 0, 0], "outside the rect untouched");
+        // Scaled to 8x8 the color stays.
+        let mut d = vec![0u8; 8 * 8 * 4];
+        let mut f = Fb::new(&mut d, 8);
+        let all = FRect { x: 0.0, y: 0.0, w: 8.0, h: 8.0 };
+        blit(&mut f, &img, all, all, 0.0);
+        assert!(d.as_chunks::<4>().0.iter().all(|p| *p == [200, 100, 50, 255]));
+        // Rounded corners leave the corner pixel alone.
+        let mut d = vec![0u8; 8 * 8 * 4];
+        let mut f = Fb::new(&mut d, 8);
+        blit(&mut f, &img, all, all, 3.0);
+        assert_eq!(&d[..4], &[0, 0, 0, 0]);
+        assert_eq!(contain((200, 100), FRect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }, 1.0), FRect { x: 0.0, y: 25.0, w: 100.0, h: 50.0 });
+        assert_eq!(contain((20, 10), FRect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }, 1.0).w, 20.0, "never enlarged");
+    }
+
+    #[test]
+    fn checker_alternates() {
+        let mut d = vec![0u8; 4 * 2 * 4];
+        let mut f = Fb::new(&mut d, 4);
+        let (a, b) = (C4::rgb(1, 1, 1), C4::rgb(9, 9, 9));
+        checker(&mut f, FRect { x: 0.0, y: 0.0, w: 4.0, h: 2.0 }, 1.0, a, b);
+        let px = |i: usize| d[i * 4];
+        assert_eq!([px(0), px(1), px(2), px(3)], [9, 1, 9, 1]);
+        assert_eq!([px(4), px(5)], [1, 9]);
+    }
+}

@@ -1067,3 +1067,199 @@ pub fn zlib_compress(data: &[u8], e: Effort) -> Vec<u8> {
     d.finish()
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rng(seed: &mut u64) -> u64 {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        *seed
+    }
+
+    fn samples() -> Vec<Vec<u8>> {
+        let mut s = 0x9e3779b97f4a7c15u64;
+        let mut v: Vec<Vec<u8>> = vec![vec![], vec![7], vec![0; 100_000], b"abcabcabcabcabcabcabd".to_vec()];
+        v.push((0..70_000).map(|_| rng(&mut s) as u8).collect()); // incompressible: stored
+        v.push((0..200_000).map(|_| (rng(&mut s) % 4) as u8).collect());
+        v.push((0..300_000u32).map(|i| ((i / 7) % 13) as u8 ^ (i % 3) as u8).collect());
+        let text = "the quick brown fox jumps over the lazy dog; ".repeat(2000);
+        v.push(text.into_bytes());
+        // Skewed frequencies: Huffman lengths past 15 bits before the fold.
+        let mut skew = Vec::new();
+        for k in 0..25u32 {
+            for _ in 0..(1u32 << k.min(17)) {
+                skew.push(k as u8);
+            }
+        }
+        for i in (1..skew.len()).rev() {
+            let j = (rng(&mut s) as usize) % (i + 1);
+            skew.swap(i, j);
+        }
+        v.push(skew);
+        v
+    }
+
+    #[test]
+    fn round_trips() {
+        for d in samples() {
+            for e in [Effort::DEFAULT, Effort { chain: 1, nice: 8, lazy: 0, insert_max: 8 }, Effort::BEST] {
+                let z = zlib_compress(&d, e);
+                assert_eq!(zlib_decompress(&z, d.len()).unwrap(), d, "len {}", d.len());
+                let (raw, used) = inflate(&z[2..], d.len()).unwrap();
+                assert_eq!(raw, d);
+                assert_eq!(used, z.len() - 6);
+            }
+        }
+    }
+
+    #[test]
+    fn compresses() {
+        let d = vec![0u8; 100_000];
+        assert!(zlib_compress(&d, Effort::DEFAULT).len() < 200);
+        let t = "the quick brown fox jumps over the lazy dog; ".repeat(2000);
+        assert!(zlib_compress(t.as_bytes(), Effort::DEFAULT).len() < 600);
+    }
+
+    #[test]
+    fn limit_and_corruption_fail_cleanly() {
+        // No limit: the room taken up front follows the input, not the limit.
+        assert_eq!(inflate(&[0x03, 0x00], usize::MAX).map(|v| v.0), Ok(vec![]));
+        let d = vec![1u8; 10_000];
+        let z = zlib_compress(&d, Effort::DEFAULT);
+        assert!(zlib_decompress(&z, 9_999).is_err(), "over the limit");
+        let mut bad = z.clone();
+        let k = bad.len() - 1;
+        bad[k] ^= 1;
+        assert!(zlib_decompress(&bad, 10_000).is_err(), "checksum");
+        assert!(zlib_decompress(&z[..z.len() - 5], 10_000).is_err(), "truncated");
+        // Random corruption and truncation: errors or wrong data, never a panic.
+        let mut s = 12345u64;
+        for d in samples() {
+            let z = zlib_compress(&d, Effort::DEFAULT);
+            for _ in 0..60 {
+                let mut c = z.clone();
+                let flips = 1 + rng(&mut s) % 4;
+                for _ in 0..flips {
+                    let i = (rng(&mut s) as usize) % c.len();
+                    c[i] ^= 1 << (rng(&mut s) % 8);
+                }
+                let cut = (rng(&mut s) as usize) % (c.len() + 1);
+                let _ = zlib_decompress(&c, d.len() + 100);
+                let _ = zlib_decompress(&c[..cut], d.len() + 100);
+                let _ = inflate(&c[..cut], 1 << 20);
+            }
+        }
+        for _ in 0..2000 {
+            let n = (rng(&mut s) % 300) as usize;
+            let junk: Vec<u8> = (0..n).map(|_| rng(&mut s) as u8).collect();
+            let _ = inflate(&junk, 1 << 16);
+        }
+    }
+
+    #[test]
+    fn parts_concatenate_into_one_stream() {
+        let mut s = 21u64;
+        let d: Vec<u8> = (0..300_000).map(|_| (rng(&mut s) % 6) as u8).collect();
+        let cuts = [0, 1, 70_000, 70_001, 250_000, 300_000];
+        let mut z = vec![0x78, 0x9c];
+        let mut a = 1;
+        for w in cuts.windows(2) {
+            let mut p = Deflater::new(Effort::DEFAULT, false);
+            p.write(&d[w[0]..w[1]]);
+            let (part, pa) = p.finish_part(w[1] == d.len());
+            assert_eq!(pa, adler32(1, &d[w[0]..w[1]]));
+            z.extend_from_slice(&part);
+            a = adler32_combine(a, pa, w[1] - w[0]);
+        }
+        z.extend_from_slice(&a.to_be_bytes());
+        assert_eq!(a, adler32(1, &d));
+        assert_eq!(zlib_decompress(&z, d.len()).unwrap(), d);
+        // Written in pieces: the same stream as at once.
+        let mut p = Deflater::new(Effort::DEFAULT, true);
+        for c in d.chunks(777) {
+            p.write(c);
+        }
+        assert_eq!(p.finish(), zlib_compress(&d, Effort::DEFAULT));
+    }
+
+    #[test]
+    fn adler32_matches_the_byte_loop() {
+        assert_eq!(adler32(1, b"Wikipedia"), 0x11e6_0398);
+        let mut s = 5u64;
+        let d: Vec<u8> = (0..40_000).map(|_| rng(&mut s) as u8).collect();
+        let mut want = 1u32;
+        for n in [0, 1, 7, 8, 9, 5551, 5552, 5553, 20_000, 40_000] {
+            let (mut a, mut b) = (1u32, 0u32);
+            for &x in &d[..n] {
+                a = (a + x as u32) % 65521;
+                b = (b + a) % 65521;
+            }
+            want = b << 16 | a;
+            assert_eq!(adler32(1, &d[..n]), want, "{n}");
+        }
+        assert_eq!(adler32(adler32(1, &d[..12_345]), &d[12_345..]), want, "continued");
+        assert_eq!(adler32(1, &[255; 100_000]), {
+            let (mut a, mut b) = (1u32, 0u32);
+            for _ in 0..100_000 {
+                a = (a + 255) % 65521;
+                b = (b + a) % 65521;
+            }
+            b << 16 | a
+        });
+    }
+
+    #[test]
+    fn decodes_known_streams() {
+        // zlib.compress(b"hello hello hello", 9) and a stored block.
+        let z = [0x78, 0xda, 0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0xc8, 0x40, 0x90, 0x00, 0x3a, 0x2e, 0x06, 0x7d];
+        assert_eq!(zlib_decompress(&z, 100).unwrap(), b"hello hello hello");
+        let stored = [0x01, 0x03, 0x00, 0xfc, 0xff, b'a', b'b', b'c'];
+        assert_eq!(inflate(&stored, 10).unwrap(), (b"abc".to_vec(), 8));
+    }
+
+    #[test]
+    fn length_limited_codes_are_complete() {
+        let mut s = 99u64;
+        for _ in 0..200 {
+            let n = 2 + (rng(&mut s) % 300) as usize;
+            let f: Vec<u32> = (0..n).map(|i| if rng(&mut s).is_multiple_of(3) { 0 } else { 1 + (rng(&mut s) % (1 << (i % 24))) as u32 }).collect();
+            for limit in [7, 15] {
+                // The code length alphabet (7 bits) has 19 symbols.
+                let f = &f[..if limit == 7 { n.min(19) } else { n }];
+                let n = f.len();
+                let l = code_lengths(f, limit);
+                let k: u64 = l.iter().filter(|&&x| x > 0).map(|&x| 1u64 << (limit - x as usize)).sum();
+                if f.iter().any(|&x| x > 0) {
+                    assert_eq!(k, 1 << limit, "complete");
+                }
+                assert!(l.iter().all(|&x| x as usize <= limit));
+                for i in 0..n {
+                    assert_eq!(l[i] > 0, f[i] > 0 || f.iter().filter(|&&x| x > 0).count() == 1 && l[i] == 1);
+                }
+            }
+        }
+        for d in 1..=32768 {
+            let c = dist_code(d);
+            assert!(DIST_BASE[c] as usize <= d && d < DIST_BASE[c] as usize + (1 << DIST_EXTRA[c]), "{d}");
+        }
+    }
+
+    /// Small inputs take fixed blocks: literals of all three fixed code
+    /// lengths (8 bits below 144, 9 bits from 144), lengths and distances.
+    #[test]
+    fn fixed_blocks_round_trip() {
+        for d in [
+            (0..1001u32).map(|i| (i * 7) as u8).collect::<Vec<u8>>(),
+            [b"0123456789".as_slice(), &(140..=160u8).collect::<Vec<u8>>()].concat().repeat(3),
+            [200u8, 201, 202, 200, 201, 202, 200, 201, 202, 1, 2, 3, 1, 2, 3, 1, 2, 3].repeat(3),
+        ] {
+            for e in [Effort::DEFAULT, Effort::BEST] {
+                let z = deflate(&d, e);
+                assert_eq!(z[0] >> 1 & 3, 1, "a fixed block");
+                assert_eq!(inflate(&z, d.len()).unwrap().0, d);
+            }
+        }
+    }
+}

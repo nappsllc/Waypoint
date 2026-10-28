@@ -276,3 +276,77 @@ fn parse_gsettings(stdout: &str) -> Option<bool> {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    use crate::uifb::C4;
+
+    fn cfg(theme: &str, ui: &str) -> Config {
+        Config {
+            theme: theme.into(),
+            accent: ui.into(),
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn percent_alpha_rounds() {
+        assert_eq!(rgba(0x1B1C20, 960).a, 245);
+        assert_eq!(rgba(0, 25).a, 6);
+        assert_eq!(rgba(0xABCDEF, 1000), C4::rgb(0xAB, 0xCD, 0xEF));
+    }
+
+    #[test]
+    fn explicit_mode_beats_os() {
+        assert!(!resolve_with(&cfg("light", ""), || Some(true)).dark);
+        assert!(resolve_with(&cfg("dark", ""), || Some(false)).dark);
+    }
+
+    #[test]
+    fn auto_follows_os_and_defaults_dark() {
+        assert!(!resolve_with(&cfg("auto", ""), || Some(false)).dark);
+        assert!(resolve_with(&cfg("auto", ""), || None).dark);
+        assert!(resolve_with(&cfg("bogus", ""), || None).dark);
+    }
+
+    #[test]
+    fn default_accent_is_periwinkle() {
+        assert_eq!(resolve_with(&cfg("dark", ""), || None).accent, C4::rgb(0x8B, 0x93, 0xFF));
+        assert_eq!(resolve_with(&cfg("light", ""), || None).accent, C4::rgb(0x5B, 0x63, 0xF5));
+    }
+
+    #[test]
+    fn accent_swatches_have_a_light_shade() {
+        let teal = Config { accent: "#5cc8c2".into(), theme: "dark".into(), ..Config::default() };
+        assert_eq!(resolve(&teal).accent, C4::rgb(0x5C, 0xC8, 0xC2));
+        let light = Config { theme: "light".into(), ..teal.clone() };
+        assert_eq!(resolve(&light).accent, C4::rgb(0x16, 0x89, 0x7F));
+        let other = Config { accent: "#123456".into(), theme: "light".into(), ..Config::default() };
+        assert_eq!(resolve(&other).accent, C4::rgb(0x12, 0x34, 0x56), "a custom color is used as is");
+    }
+
+    #[test]
+    fn ui_color_overrides_accent_and_tints() {
+        let t = resolve_with(&cfg("dark", "#00ff00"), || None);
+        assert_eq!(t.accent, C4::rgb(0, 255, 0));
+        assert_eq!(t.accent_fg, C4::rgb(0, 255, 0));
+        assert_eq!(t.accent_bg, C4::new(0, 255, 0, 46));
+        assert_eq!(t.accent_ring, C4::new(0, 255, 0, 77));
+    }
+
+    #[test]
+    fn light_dim_is_lighter() {
+        assert_eq!(DARK.dim_alpha(148), 148);
+        assert_eq!(LIGHT.dim_alpha(148), 117);
+    }
+
+    #[test]
+    fn os_output_parsing() {
+        assert_eq!(parse_gsettings("'prefer-dark'\n"), Some(true));
+        assert_eq!(parse_gsettings("'default'"), Some(false));
+        assert_eq!(parse_gsettings("weird"), None);
+        assert!(parse_macos_style(true, "Dark"));
+        assert!(!parse_macos_style(false, ""));
+    }
+}

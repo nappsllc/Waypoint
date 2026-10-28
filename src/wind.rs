@@ -703,3 +703,236 @@ pub(crate) fn has_display() -> bool {
     !cfg!(target_os = "linux") || std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty())
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A window that grows stays inside its monitor, moving only as far as
+    /// it takes.
+    #[test]
+    fn keep_inside_moves_only_as_needed() {
+        let mon = (1920, 0, 1920, 1080);
+        assert_eq!(keep_inside(mon, 2000, 100, 400, 300), (2000, 100), "fits: kept");
+        assert_eq!(keep_inside(mon, 3600, 100, 400, 300), (3440, 100), "right edge");
+        assert_eq!(keep_inside(mon, 2000, 900, 400, 300), (2000, 780), "bottom edge");
+        assert_eq!(keep_inside(mon, 1900, -20, 400, 300), (1920, 0), "left and top");
+        assert_eq!(keep_inside(mon, 2000, 100, 3000, 2000), (1920, 0), "too big: top-left wins");
+    }
+
+    struct QuitSoon {
+        created: bool,
+        fb: PixBuf,
+    }
+
+    impl Driver for QuitSoon {
+        fn on_create(&mut self, hwnd: Hwnd) {
+            self.created = true;
+            show_at(hwnd, 0, 0, 320, 240);
+            close(hwnd);
+        }
+        fn on_event(&mut self, _ev: Ev) -> bool {
+            false
+        }
+        fn frame(&mut self) -> Option<&mut PixBuf> {
+            Some(&mut self.fb)
+        }
+        fn cursor(&self) -> Cursor {
+            Cursor::Arrow
+        }
+    }
+
+    #[test]
+    #[ignore = "live display access"]
+    fn live_window_lifecycle() {
+        let _guard = test_window_lock();
+        let mut d = QuitSoon { created: false, fb: PixBuf::new(320, 240) };
+        let code = run(&mut d);
+        assert!(d.created);
+        assert_eq!(code, 0);
+    }
+
+    /// The buttons each window kind asks the X window manager for.
+    #[test]
+    fn motif_hints_per_controls() {
+        let [flags, f, d, ..] = motif_hints(Controls::MinMaxClose, true);
+        assert_eq!(flags, 0b11, "functions and decorations given");
+        assert_eq!(f, 0b11_1110, "resize, move, minimize, maximize, close");
+        assert_eq!(d, 0b111_1110, "border, resize handles, title, menu, minimize, maximize");
+        let [_, f, d, ..] = motif_hints(Controls::MinClose, false);
+        assert_eq!(f, 0b10_1100, "move, minimize, close: no resize, no maximize");
+        assert_eq!(d, 0b011_1010, "border, title, menu, minimize");
+        let [_, f, d, ..] = motif_hints(Controls::Close, false);
+        assert_eq!(f, 0b10_0100, "move and close only");
+        assert_eq!(d, 0b001_1010);
+        // Maximize needs a resizable window.
+        assert_eq!(motif_hints(Controls::MinMaxClose, false)[1], 0b10_1100);
+        assert!(Controls::MinMaxClose.minimize() && Controls::MinMaxClose.maximize());
+        assert!(Controls::MinClose.minimize() && !Controls::MinClose.maximize());
+        assert!(!Controls::Close.minimize() && !Controls::Close.maximize());
+    }
+
+    /// The unsaved marker attaches to the file name, first in the title
+    /// (a `*` where the OS has no document-edited dot), and a language
+    /// switch keeps it.
+    #[test]
+    fn title_marks_unsaved_changes() {
+        let mut t = Title::new("2026-10-05_14-32.png \u{2014} Rustshot");
+        assert_eq!(t.shown(), "2026-10-05_14-32.png \u{2014} Rustshot");
+        assert_eq!(t.set_edited(false), None, "no change");
+        let star = if cfg!(target_os = "macos") { "" } else { "*" };
+        assert_eq!(t.set_edited(true).as_deref(), Some(format!("{star}2026-10-05_14-32.png \u{2014} Rustshot").as_str()));
+        assert!(t.is_edited());
+        assert_eq!(t.set_edited(true), None);
+        assert_eq!(t.retitle(None), None, "no title: kept");
+        assert_eq!(t.retitle(Some("2026-10-05_14-32.png \u{2014} Rustshot".into())), None, "the same title");
+        assert_eq!(t.retitle(Some("x.png \u{2014} Rustshot".into())).as_deref(), Some(format!("{star}x.png \u{2014} Rustshot").as_str()));
+        assert_eq!(t.set_edited(false).as_deref(), Some("x.png \u{2014} Rustshot"));
+        assert_eq!(marked_title("a", false), "a");
+    }
+
+    /// macOS's traffic lights stay at the window's left on screen: the
+    /// leading end of a left-to-right layout, the trailing end of one
+    /// mirrored for a right-to-left language.
+    #[test]
+    fn titlebar_overlap_sides() {
+        assert_eq!(Overlap::MACOS.sides(false), (72.0, 0.0));
+        assert_eq!(Overlap::MACOS.sides(true), (0.0, 72.0));
+        assert_eq!(Overlap::NONE.sides(true), (0.0, 0.0));
+        let native = Overlap::native();
+        assert_eq!(native == Overlap::MACOS, cfg!(target_os = "macos"));
+        // The traffic lights (12 px dots at x 20 / 40 / 60, y 14) inside.
+        const { assert!(60.0 + 6.0 < Overlap::MACOS.left && 14.0 + 6.0 < Overlap::MACOS.top) };
+    }
+
+    #[test]
+    fn logical_to_physical_and_centring() {
+        assert_eq!(to_phys(400, 1.0), 400);
+        assert_eq!(to_phys(400, 1.5), 600);
+        assert_eq!(to_phys(301, 1.25), 376);
+        assert_eq!(to_phys(0, 2.0), 1);
+        assert_eq!(centre_in((0, 0, 1920, 1040), 400, 300), (760, 370));
+        assert_eq!(centre_in((-1920, 0, 1920, 1080), 400, 300), (-1160, 390));
+        // Larger than the work area: pinned to its top-left.
+        assert_eq!(centre_in((100, 50, 800, 600), 1000, 700), (100, 50));
+    }
+
+    #[test]
+    fn window_icon_png_decodes_to_argb() {
+        let d = icon_argb(include_bytes!("../assets/icon-48.png")).expect("decodes");
+        assert_eq!(&d[..2], &[48, 48]);
+        assert_eq!(d.len(), 2 + 48 * 48);
+        assert!(d[2..].iter().any(|p| p >> 24 == 0xff), "has opaque pixels");
+        assert!(icon_argb(b"not a png").is_none());
+    }
+
+    #[test]
+    fn xft_dpi_parses() {
+        assert_eq!(xft_scale("Xft.antialias:	1
+Xft.dpi:	144
+"), Some(1.5));
+        assert_eq!(xft_scale("Xft.dpi: 96"), Some(1.0));
+        assert_eq!(xft_scale("Xcursor.size: 24
+"), None);
+        assert_eq!(xft_scale("Xft.dpi:	abc
+"), None);
+        assert_eq!(xft_scale("Xft.dpi:	0
+"), None);
+    }
+
+    /// Interactive (X11 / macOS main thread): a 400x300 window rendering a
+    /// filled rect; Esc or the close button closes it, as does
+    /// `RUSTSHOT_TEST_AUTOCLOSE_MS`. Windows has its own variant in
+    /// wind_win.rs (posted WM_CLOSE + pixel readback).
+    /// `cargo test interactive_window -- --ignored --nocapture --test-threads=1`
+    #[cfg(not(windows))]
+    #[test]
+    #[ignore = "interactive: opens a window"]
+    fn interactive_window_renders_rect() {
+        struct Rect {
+            hwnd: Hwnd,
+            fb: PixBuf,
+            deadline: Option<std::time::Instant>,
+            painted: bool,
+        }
+        impl Driver for Rect {
+            fn on_create(&mut self, hwnd: Hwnd) {
+                self.hwnd = hwnd;
+                println!("created, scale {}", scale(hwnd));
+            }
+            fn on_event(&mut self, ev: Ev) -> bool {
+                match ev {
+                    Ev::Resize(w, h) => {
+                        println!("resize {w}x{h}");
+                        self.fb = PixBuf::new(w, h);
+                    }
+                    Ev::Focus(f) => println!("focus {f}"),
+                    Ev::Key { vk: key::ESCAPE, up: false, .. } | Ev::Close => close(self.hwnd),
+                    Ev::Timer if self.painted && self.deadline.is_some_and(|d| std::time::Instant::now() >= d) => {
+                        close(self.hwnd)
+                    }
+                    _ => {}
+                }
+                false
+            }
+            fn frame(&mut self) -> Option<&mut PixBuf> {
+                let (w, h) = self.fb.dimensions();
+                for (i, p) in self.fb.as_raw_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let (x, y) = (i as u32 % w, i as u32 / w);
+                    let inside = x >= w / 4 && x < w * 3 / 4 && y >= h / 4 && y < h * 3 / 4;
+                    *p = if inside { [64, 128, 255, 255] } else { [24, 24, 28, 255] };
+                }
+                self.painted = true;
+                Some(&mut self.fb)
+            }
+            fn cursor(&self) -> Cursor {
+                Cursor::Arrow
+            }
+        }
+        let deadline = std::env::var("RUSTSHOT_TEST_AUTOCLOSE_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .map(|ms| std::time::Instant::now() + std::time::Duration::from_millis(ms));
+        let mut d = Rect { hwnd: Hwnd::default(), fb: PixBuf::new(1, 1), deadline, painted: false };
+        let spec = WindowSpec {
+            title: "rustshot window test".into(),
+            w: 400,
+            h: 300,
+            resizable: true,
+            min: (200, 150),
+            controls: Controls::MinMaxClose,
+        };
+        let _guard = test_window_lock();
+        run_window(spec, &mut d).expect("window loop");
+        assert!(d.painted);
+    }
+
+    #[test]
+    fn tick_switches_between_fast_and_slow() {
+        set_fast_timer(Hwnd::default(), false);
+        assert_eq!(tick_ms(Hwnd::default()), SLOW_TICK_MS);
+        set_fast_timer(Hwnd::default(), true);
+        assert_eq!(tick_ms(Hwnd::default()), FAST_TICK_MS);
+        set_fast_timer(Hwnd::default(), false);
+        assert_eq!(tick_ms(Hwnd::default()), SLOW_TICK_MS);
+    }
+
+    /// The overlay and a dialog toggle their cadence independently.
+    #[test]
+    fn cadence_is_per_window() {
+        let (overlay, dialog) = (0x1001, 0x2002);
+        let mut c = Cadence::new();
+        assert_eq!((c.tick_ms(overlay), c.tick_ms(dialog)), (SLOW_TICK_MS, SLOW_TICK_MS));
+        assert!(c.set(overlay, true), "slow -> fast is a change");
+        assert!(!c.set(overlay, true), "fast -> fast is not");
+        assert_eq!((c.tick_ms(overlay), c.tick_ms(dialog)), (FAST_TICK_MS, SLOW_TICK_MS));
+        assert!(!c.set(dialog, false), "the dialog was already slow");
+        assert_eq!(c.tick_ms(overlay), FAST_TICK_MS, "a dialog going idle leaves the overlay fast");
+        assert!(c.set(dialog, true));
+        assert!(c.set(overlay, false));
+        assert_eq!((c.tick_ms(overlay), c.tick_ms(dialog)), (SLOW_TICK_MS, FAST_TICK_MS));
+        c.forget(dialog);
+        assert_eq!(c.tick_ms(dialog), SLOW_TICK_MS, "a reused handle starts slow");
+        c.forget(dialog);
+        assert_eq!(c.fast.len(), 0);
+    }
+}

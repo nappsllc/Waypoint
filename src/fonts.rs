@@ -237,3 +237,176 @@ fn draw_glyph(g: &G, k: f32, pos: Pt, f: &mut impl FnMut(i32, i32, f32)) {
     cov.for_each(|gx, gy, c| f(bx + gx as i32, by + gy as i32, c));
 }
 
+
+// (ab_glyph, the reference, is a Linux dependency.)
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use ab_glyph::{Font, FontArc, PxScale, ScaleFont};
+
+    static INTER: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.subset.ttf");
+
+    fn reference() -> FontArc {
+        FontArc::try_from_slice(INTER).expect("embedded Inter parses")
+    }
+
+    const SIZES: [f32; 10] = [11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0, 20.0];
+    const SCALES: [f32; 4] = [1.0, 1.25, 1.5, 2.0];
+
+    fn all_chars() -> Vec<char> {
+        baked::CMAP.iter().map(|&(c, _)| c).collect()
+    }
+
+    #[test]
+    fn ui_font_has_ui_glyphs() {
+        for ch in ['A', 'g', '0', '×', '·', '…', '—', '⇧', '⌘', '⌥', '⏎', '←', '↓'] {
+            assert!(UI.has_glyph(ch), "missing {ch:?}");
+        }
+        // Latin, Greek, Cyrillic and Vietnamese are baked; CJK is not.
+        for ch in ['é', 'ß', 'ł', 'ş', 'Δ', 'Ж', 'ї', 'ữ', '°', '²', '€', '›'] {
+            assert!(UI.has_glyph(ch), "missing {ch:?}");
+        }
+        assert!(!UI.has_glyph('保'));
+    }
+
+    #[test]
+    fn cmap_matches_the_ttf() {
+        let f = reference();
+        let mapped: Vec<char> = {
+            let mut v: Vec<char> = f.codepoint_ids().filter(|(g, _)| g.0 != 0).map(|(_, c)| c).collect();
+            v.sort();
+            v.dedup();
+            v
+        };
+        assert_eq!(all_chars(), mapped);
+        assert!(baked::CMAP.windows(2).all(|w| w[0].0 < w[1].0), "sorted");
+        assert!(baked::KERN.windows(2).all(|w| (w[0].0, w[0].1) < (w[1].0, w[1].1)), "sorted");
+        assert_eq!(UI.units_per_em() as f32, f.units_per_em().unwrap());
+    }
+
+    /// Every advance, the metrics and whole-string widths equal ab_glyph's
+    /// (which the old code summed without kerning; the subset has no
+    /// `kern` table, so the baked pair list is empty and changes nothing).
+    #[test]
+    fn measurement_matches_ab_glyph() {
+        let f = reference();
+        let chars = all_chars();
+        let all: String = chars.iter().collect();
+        for size in SIZES {
+            for s in SCALES {
+                let px = size * s;
+                let sf = f.as_scaled(PxScale { x: px, y: px });
+                assert_eq!(UI.ascent(px), sf.ascent(), "ascent {px}");
+                assert_eq!(UI.descent(px), sf.descent(), "descent {px}");
+                assert_eq!(UI.line_gap(px), sf.line_gap(), "line gap {px}");
+                for &ch in chars.iter().chain(&['Ж', '\u{1F600}']) {
+                    assert_eq!(UI.advance(ch, px), sf.h_advance(f.glyph_id(ch)), "{ch:?} at {px}");
+                }
+                let mut w = 0.0f32;
+                let mut prev = None;
+                for ch in all.chars() {
+                    let g = f.glyph_id(ch);
+                    if let Some(p) = prev {
+                        w += sf.kern(p, g);
+                    }
+                    w += sf.h_advance(g);
+                    prev = Some(g);
+                }
+                assert_eq!(UI.baked_width(&all, px), w, "width at {px}");
+                let old: f32 = all.chars().map(|c| sf.h_advance(f.glyph_id(c))).sum();
+                assert_eq!(UI.baked_width(&all, px), old, "old (kerning-free) width at {px}");
+            }
+        }
+        assert!(baked::KERN.is_empty(), "the subset gained kerning: compare against kerned widths only");
+    }
+
+    /// The old `Fb::draw_text` glyph loop on ab_glyph, as a coverage grid.
+    fn ab_glyph_grid(f: &FontArc, px: f32, s: &str, x: f32, y: f32, w: usize, h: usize) -> Vec<f32> {
+        let sf = f.as_scaled(PxScale { x: px, y: px });
+        let baseline = y + sf.ascent();
+        let mut pen = x;
+        let mut grid = vec![0.0f32; w * h];
+        for ch in s.chars() {
+            let glyph = ab_glyph::Glyph {
+                id: f.glyph_id(ch),
+                scale: PxScale { x: px, y: px },
+                position: ab_glyph::point(pen, baseline),
+            };
+            if let Some(o) = sf.outline_glyph(glyph) {
+                let b = o.px_bounds();
+                o.draw(|gx, gy, c| {
+                    let (sx, sy) = (b.min.x as i32 + gx as i32, b.min.y as i32 + gy as i32);
+                    if sx >= 0 && sy >= 0 && (sx as usize) < w && (sy as usize) < h && c > 0.0 {
+                        grid[sy as usize * w + sx as usize] += c;
+                    }
+                });
+            }
+            pen += sf.h_advance(f.glyph_id(ch));
+        }
+        grid
+    }
+
+    fn baked_grid(px: f32, s: &str, x: f32, y: f32, w: usize, h: usize) -> Vec<f32> {
+        let mut grid = vec![0.0f32; w * h];
+        UI.baked_draw(s, px, x, y, |sx, sy, c| {
+            if sx >= 0 && sy >= 0 && (sx as usize) < w && (sy as usize) < h && c > 0.0 {
+                grid[sy as usize * w + sx as usize] += c;
+            }
+        });
+        grid
+    }
+
+    /// Coverage per pixel within 8/255 of ab_glyph's for every glyph of the
+    /// subset and a sample string, at every size, scale and a few subpixel
+    /// origins (in practice identical: same curves, same arithmetic).
+    #[test]
+    fn coverage_matches_ab_glyph() {
+        let f = reference();
+        let all: String = all_chars().into_iter().chain(['Ж']).collect();
+        let samples = [all.as_str(), "Copy  Save  Ctrl+Shift+S  3 line  960 × 540 · 1 ⌘⇧⌥⏎"];
+        let to8 = |c: f32| (c.min(1.0) * 255.0) as i32;
+        let mut worst = 0;
+        for size in SIZES {
+            for s in SCALES {
+                let px = size * s;
+                for (ox, oy) in [(2.0, 3.0), (2.25, 3.5), (7.6, 1.3)] {
+                    for text in samples {
+                        let w = (UI.baked_width(text, px) + 2.0 * px) as usize;
+                        let h = (px * 2.0) as usize;
+                        let a = ab_glyph_grid(&f, px, text, ox, oy, w, h);
+                        let b = baked_grid(px, text, ox, oy, w, h);
+                        for (i, (&ca, &cb)) in a.iter().zip(&b).enumerate() {
+                            let d = (to8(ca) - to8(cb)).abs();
+                            worst = worst.max(d);
+                            assert!(d <= 8, "{px}px at ({ox}, {oy}), pixel {i}: {ca} vs {cb}");
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("worst coverage difference: {worst}/255");
+    }
+
+    #[test]
+    fn baked_tables_are_compact() {
+        let bytes = std::mem::size_of_val(&baked::CMAP)
+            + std::mem::size_of_val(&baked::GLYPHS)
+            + std::mem::size_of_val(&baked::KERN)
+            + baked::OUTLINES_Z.len();
+        eprintln!("baked font tables: {bytes} bytes ({} compressed outline bytes)", baked::OUTLINES_Z.len());
+        // Latin, Greek, Cyrillic and Vietnamese: about 42 KB.
+        assert!(bytes < 48 * 1024, "{bytes} bytes");
+    }
+
+    /// The outlines inflate quickly enough to do at startup.
+    #[test]
+    fn outlines_inflate_fast() {
+        let t = std::time::Instant::now();
+        let (b, _) = crate::deflate::inflate(baked::OUTLINES_Z, 1 << 20).unwrap();
+        let ms = t.elapsed().as_secs_f64() * 1e3;
+        eprintln!("font outlines: {} -> {} bytes in {ms:.3} ms", baked::OUTLINES_Z.len(), b.len());
+        assert_eq!(b.len(), baked::N_OPS_BYTES + 2 * baked::N_PTS);
+        assert!(ms < 5.0 || cfg!(debug_assertions), "{ms} ms");
+        assert_eq!(outlines().pts.len(), baked::N_PTS);
+    }
+}

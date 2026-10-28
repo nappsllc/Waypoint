@@ -306,3 +306,112 @@ impl<T> Iterator for IntoIter<T> {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::thread;
+
+    #[test]
+    fn messages_arrive_in_order_across_threads() {
+        let (tx, rx) = channel();
+        let hs: Vec<_> = (0..4)
+            .map(|k| {
+                let tx = tx.clone();
+                thread::spawn(move || {
+                    for i in 0..1000 {
+                        tx.send((k, i)).unwrap();
+                    }
+                })
+            })
+            .collect();
+        drop(tx);
+        let mut last = [-1i32; 4];
+        let mut n = 0;
+        for (k, i) in rx {
+            assert!(i > last[k], "in order per sender");
+            last[k] = i;
+            n += 1;
+        }
+        assert_eq!(n, 4000, "everything, then the end once the senders are gone");
+        for h in hs {
+            h.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn disconnection() {
+        let (tx, rx) = channel::<u8>();
+        assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+        assert_eq!(rx.recv_timeout(Duration::from_millis(5)), Err(RecvTimeoutError::Timeout));
+        tx.send(1).unwrap();
+        drop(tx);
+        assert_eq!(rx.try_recv(), Ok(1), "queued messages outlive the senders");
+        assert_eq!(rx.try_recv(), Err(TryRecvError::Disconnected));
+        assert_eq!(rx.recv(), Err(RecvError));
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Err(RecvTimeoutError::Disconnected));
+        assert_eq!(rx.recv_timeout(Duration::MAX), Err(RecvTimeoutError::Disconnected));
+        let (tx, rx) = channel::<u8>();
+        drop(rx);
+        assert_eq!(tx.send(7).unwrap_err().0, 7, "the value comes back");
+    }
+
+    #[test]
+    fn a_waiting_receiver_wakes() {
+        let (tx, rx) = channel();
+        let h = thread::spawn(move || rx.recv_timeout(Duration::from_secs(10)));
+        thread::sleep(Duration::from_millis(20));
+        tx.send("hi").unwrap();
+        assert_eq!(h.join().unwrap(), Ok("hi"));
+        let (tx, rx) = channel::<()>();
+        let h = thread::spawn(move || rx.recv());
+        thread::sleep(Duration::from_millis(20));
+        drop(tx);
+        assert_eq!(h.join().unwrap(), Err(RecvError), "the last sender's drop wakes it");
+    }
+
+    #[test]
+    fn dropping_the_receiver_drops_queued_messages() {
+        // A queued reply sender disconnects its channel when the receiver goes.
+        let (tx, rx) = channel();
+        let (reply, answer) = channel::<u8>();
+        tx.send(reply).unwrap();
+        drop(rx);
+        assert_eq!(answer.recv(), Err(RecvError));
+        assert!(tx.send(channel().0).is_err());
+    }
+
+    #[test]
+    fn try_iter_takes_what_is_there() {
+        let (tx, rx) = channel();
+        for i in 0..5 {
+            tx.send(i).unwrap();
+        }
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![0, 1, 2, 3, 4]);
+        assert_eq!(rx.try_iter().count(), 0);
+        tx.send(9).unwrap();
+        drop(tx);
+        assert_eq!(rx.into_iter().collect::<Vec<_>>(), vec![9]);
+    }
+
+    #[test]
+    fn sync_channel_waits_for_room() {
+        let (tx, rx) = sync_channel(1);
+        tx.send(1).unwrap();
+        let h = thread::spawn(move || {
+            tx.send(2).unwrap(); // waits until 1 is taken
+            tx.send(3).unwrap();
+        });
+        thread::sleep(Duration::from_millis(20));
+        assert_eq!(rx.recv(), Ok(1));
+        assert_eq!(rx.recv(), Ok(2));
+        assert_eq!(rx.recv(), Ok(3));
+        h.join().unwrap();
+        assert_eq!(rx.recv(), Err(RecvError));
+        let (tx, rx) = sync_channel(1);
+        tx.send(1).unwrap();
+        let h = thread::spawn(move || tx.send(2));
+        thread::sleep(Duration::from_millis(20));
+        drop(rx);
+        assert_eq!(h.join().unwrap(), Err(SendError(2)), "a waiting sender fails when the receiver goes");
+    }
+}

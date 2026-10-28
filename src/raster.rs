@@ -702,3 +702,157 @@ fn clamp_bbox(
     (x0.max(b.0), y0.max(b.1), x1.min(b.2), y1.min(b.3))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn px(data: &[u8], w: u32, x: u32, y: u32) -> [u8; 4] {
+        let i = ((y * w + x) as usize) * 4;
+        [data[i], data[i + 1], data[i + 2], data[i + 3]]
+    }
+
+    #[test]
+    fn line_covers_center_spares_far_corner() {
+        let mut d = vec![0u8; 20 * 20 * 4];
+        Surf::new(&mut d, 20, 20).stroke_polyline(
+            &[Pt::new(2.0, 2.0), Pt::new(17.0, 17.0)],
+            3.0,
+            C4::rgb(255, 0, 0),
+            Blend::Normal,
+        );
+        let mid = px(&d, 20, 10, 10);
+        assert!(mid[0] > 200, "center covered: {mid:?}");
+        assert_eq!(mid[3], 255);
+        assert_eq!(px(&d, 20, 18, 1), [0, 0, 0, 0], "far corner untouched");
+    }
+
+    #[test]
+    fn polyline_joint_blends_once() {
+        // Two segments meeting at (10,10): joint pixels must not double-blend.
+        let mut d = vec![0u8; 20 * 20 * 4];
+        Surf::new(&mut d, 20, 20).stroke_polyline(
+            &[
+                Pt::new(2.0, 10.0),
+                Pt::new(10.0, 10.0),
+                Pt::new(10.0, 2.0),
+            ],
+            4.0,
+            C4::rgb(0, 255, 0),
+            Blend::Normal,
+        );
+        let joint = px(&d, 20, 10, 10);
+        assert_eq!(joint[1], 255, "joint fully covered: {joint:?}");
+        assert_eq!(joint[0], 0, "no double-darkening");
+    }
+
+    #[test]
+    fn ellipse_ring_not_center() {
+        let mut d = vec![0u8; 30 * 30 * 4];
+        Surf::new(&mut d, 30, 30).stroke_ellipse(
+            FRect {
+                x: 5.0,
+                y: 5.0,
+                w: 20.0,
+                h: 20.0,
+            },
+            3.0,
+            C4::rgb(0, 0, 255),
+            Blend::Normal,
+        );
+        assert_eq!(px(&d, 30, 15, 15), [0, 0, 0, 0], "center is hollow");
+        let ring = px(&d, 30, 15, 5);
+        assert!(ring[2] > 150, "top of ring covered: {ring:?}");
+        assert_eq!(px(&d, 30, 1, 1), [0, 0, 0, 0], "outside untouched");
+    }
+
+    /// Skipping the hollow interior paints exactly what a full sweep does.
+    #[test]
+    fn round_rect_stroke_matches_full_sweep() {
+        let c = C4::new(10, 200, 90, 220);
+        for &(r, rad, width) in &[
+            (FRect { x: 5.0, y: 5.0, w: 20.0, h: 20.0 }, 3.0, 2.0),
+            (FRect { x: 3.4, y: 6.6, w: 110.3, h: 70.1 }, 8.0, 3.0),
+            (FRect { x: 10.0, y: 10.0, w: 90.0, h: 4.0 }, 6.0, 5.0),
+            (FRect { x: 2.0, y: 2.0, w: 100.0, h: 60.0 }, 0.0, 1.0),
+        ] {
+            let (w, h) = (120u32, 90u32);
+            let mut a = vec![0u8; (w * h * 4) as usize];
+            Surf::new(&mut a, w, h).stroke_round_rect(r, rad, width, c, Blend::Normal);
+            let mut b = vec![0u8; (w * h * 4) as usize];
+            let mut s = Surf::new(&mut b, w, h);
+            let rad = rad.min(r.w / 2.0).min(r.h / 2.0).max(0.0);
+            let band = width.max(0.5) / 2.0 + 0.5;
+            let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+            let (hx, hy) = ((r.w / 2.0 - rad).max(0.0), (r.h / 2.0 - rad).max(0.0));
+            for y in 0..h as i32 {
+                for x in 0..w as i32 {
+                    let qx = (x as f32 + 0.5 - cx).abs() - hx;
+                    let qy = (y as f32 + 0.5 - cy).abs() - hy;
+                    let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
+                    let d = outside + qx.max(qy).min(0.0) - rad;
+                    let cov = (band - d.abs()).clamp(0.0, 1.0);
+                    if cov > 0.0 {
+                        s.blend_px(x, y, c, cov, Blend::Normal);
+                    }
+                }
+            }
+            assert!(a == b, "{r:?} rad {rad} width {width}");
+        }
+    }
+
+    #[test]
+    fn round_rect_stroke_band() {
+        let mut d = vec![0u8; 30 * 30 * 4];
+        Surf::new(&mut d, 30, 30).stroke_round_rect(
+            FRect {
+                x: 5.0,
+                y: 5.0,
+                w: 20.0,
+                h: 20.0,
+            },
+            3.0,
+            2.0,
+            C4::rgb(255, 255, 0),
+            Blend::Normal,
+        );
+        assert_eq!(px(&d, 30, 15, 15), [0, 0, 0, 0], "interior hollow");
+        assert!(
+            px(&d, 30, 5, 15)[0] > 150,
+            "left edge covered: {:?}",
+            px(&d, 30, 5, 15)
+        );
+        assert_eq!(px(&d, 30, 1, 1), [0, 0, 0, 0], "outside untouched");
+    }
+
+    #[test]
+    fn triangle_fill_inside_outside() {
+        let mut d = vec![0u8; 20 * 20 * 4];
+        Surf::new(&mut d, 20, 20).fill_convex(
+            &[
+                Pt::new(2.0, 2.0),
+                Pt::new(18.0, 2.0),
+                Pt::new(10.0, 18.0),
+            ],
+            C4::rgb(10, 200, 10),
+            Blend::Normal,
+        );
+        assert!(px(&d, 20, 10, 6)[1] > 180, "inside filled");
+        assert_eq!(px(&d, 20, 1, 19), [0, 0, 0, 0], "outside empty");
+        assert_eq!(px(&d, 20, 1, 1), [0, 0, 0, 0], "outside empty");
+    }
+
+    #[test]
+    fn multiply_darkens_destination() {
+        let mut d = [100u8, 100, 100, 255, 0, 0, 0, 0];
+        Surf::new(&mut d, 1, 1).blend_px(
+            0,
+            0,
+            C4::rgb(200, 200, 200),
+            1.0,
+            Blend::Multiply,
+        );
+        let expect = (100.0f32 * (200.0 / 255.0)).round() as u8;
+        assert_eq!(d[0], expect, "pdf multiply: {d:?}");
+        assert_eq!(d[3], 255);
+    }
+}
