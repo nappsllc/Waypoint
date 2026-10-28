@@ -14,6 +14,8 @@ pub struct Target {
     pub color: String,
     pub hidden: bool,
     pub launch: Launch,
+    /// The account picture (Chrome and Edge profiles), a PNG.
+    pub picture: Option<PathBuf>,
 }
 
 impl Target {
@@ -68,6 +70,7 @@ pub fn detect(cfg: &Config) -> Vec<Target> {
                             color: p.color.unwrap_or_else(|| hash_color(&p.dir)),
                             hidden: false,
                             launch: launch(vec![format!("--profile-directory={}", p.dir)]),
+                            picture: p.picture,
                         });
                     }
                 }
@@ -79,10 +82,11 @@ pub fn detect(cfg: &Config) -> Vec<Target> {
                             id: format!("{}:{}", spec.id, name),
                             browser: spec.name.into(),
                             color: hash_color(&name),
-                            profile: Some(name.clone()),
+                            profile: Some(firefox_label(&name)),
                             email: None,
                             hidden: false,
                             launch: launch(vec!["-P".into(), name]),
+                            picture: None,
                         });
                     }
                 }
@@ -98,6 +102,7 @@ pub fn detect(cfg: &Config) -> Vec<Target> {
                 color: hash_color(spec.id),
                 hidden: false,
                 launch: launch(vec![]),
+                picture: None,
             });
         }
     }
@@ -125,6 +130,7 @@ fn custom_target(c: &CustomBrowser) -> Target {
         color: hash_color(&c.name),
         hidden: false,
         launch: Launch { exe, args: split_args(&c.args), app_bundle: bundle },
+        picture: None,
     }
 }
 
@@ -172,6 +178,7 @@ struct ChromiumProfile {
     name: String,
     email: Option<String>,
     color: Option<String>,
+    picture: Option<PathBuf>,
 }
 
 fn chromium_profiles(data: &Path) -> Vec<ChromiumProfile> {
@@ -193,7 +200,10 @@ fn chromium_profiles(data: &Path) -> Vec<ChromiumProfile> {
                 .get("profile_highlight_color")
                 .and_then(|c| c.as_i64())
                 .map(|c| format!("#{:06x}", c & 0xFF_FFFF));
+            let pic_names = [s("gaia_picture_file_name"), Some("Google Profile Picture.png".into()), Some("Edge Profile Picture.png".into())];
+            let picture = pic_names.into_iter().flatten().map(|n| data.join(dir).join(n)).find(|p| p.is_file());
             ChromiumProfile {
+                picture,
                 dir: dir.clone(),
                 name: s("name").or_else(|| s("gaia_name")).unwrap_or_else(|| dir.clone()),
                 email: s("user_name"),
@@ -227,6 +237,14 @@ fn firefox_profiles(data: &Path) -> Vec<String> {
             }
     }
     names
+}
+
+/// Firefox names its first profiles "default" and "default-release".
+fn firefox_label(name: &str) -> String {
+    match name {
+        "default" | "default-release" | "default-esr" => "Default".into(),
+        _ => name.into(),
+    }
 }
 
 fn hash_color(s: &str) -> String {
@@ -304,6 +322,7 @@ fn windows_registry_browsers(out: &mut Vec<Target>) {
                 email: None,
                 hidden: false,
                 launch: Launch { exe: exe.into(), args: vec![], app_bundle: None },
+                picture: None,
             });
         }
     }

@@ -26,7 +26,8 @@ const DEL_W: f32 = 28.0;
 /// Saved this long after the last change.
 const SAVE_AFTER: Duration = Duration::from_millis(400);
 
-const KINDS: [(RuleKind, &str); 4] = [(RuleKind::Domain, "Domain"), (RuleKind::Wildcard, "Wildcard"), (RuleKind::Contains, "Contains"), (RuleKind::Regex, "Regex")];
+const SIZES: [(&str, &str); 3] = [("small", "Small"), ("medium", "Medium"), ("large", "Large")];
+const ORDERS: [(&str, &str); 2] = [("browser", "By browser"), ("name", "A\u{2013}Z")];
 const MINUTES: [(u64, &str); 4] = [(1, "1 min"), (5, "5 min"), (15, "15 min"), (60, "1 hour")];
 const THEMES: [(&str, &str); 3] = [("system", "System"), ("light", "Light"), ("dark", "Dark")];
 
@@ -58,6 +59,7 @@ struct Settings {
     try_url: TextState,
     focus_next: Option<String>,
     close: bool,
+    pics: Pics,
 }
 
 impl Settings {
@@ -83,6 +85,7 @@ impl Settings {
             try_url: TextState::new("https://"),
             focus_next: None,
             close: false,
+            pics: Pics::default(),
         }
     }
 
@@ -330,7 +333,7 @@ impl Settings {
                 continue;
             }
             let t = &self.targets[i - 1];
-            avatar(ui, t, r.x + 19.0, cy, 22.0);
+            profile_icon(ui, &mut self.pics, t, r.x + 8.0, cy, 22.0);
             let name = t.profile.clone().unwrap_or_else(|| t.browser.clone());
             let k = if t.hidden { 0.5 } else { 1.0 };
             if t.profile.is_some() {
@@ -359,8 +362,8 @@ impl Settings {
             ui.text_at(15.0, "General", ui.px(x), ui.px(cy), tok.tx, true);
             return;
         };
-        avatar(ui, &t, x + 15.0, cy, 30.0);
-        let tx = x + 42.0;
+        profile_icon(ui, &mut self.pics, &t, x, cy, 32.0);
+        let tx = x + 44.0;
         let bw = 120.0;
         let room = w - PAD_X - bw - 12.0 - tx;
         let name = t.profile.clone().unwrap_or_else(|| t.browser.clone());
@@ -477,6 +480,24 @@ impl Settings {
             ui.width(220.0).dropdown("fallback", &refs, &mut sel);
         });
         self.cfg.default_target = sel.checked_sub(1).and_then(|i| self.targets.get(i)).map(|t| t.id.clone());
+
+        sec(ui, tok, "Picker");
+        let mut z = SIZES.iter().position(|(v, _)| *v == self.cfg.picker_size).unwrap_or(1);
+        srow(ui, tok, "Size", Some("How large the profile tiles are."), |ui| {
+            let labels: Vec<&str> = SIZES.iter().map(|(_, l)| *l).collect();
+            ui.seg("picker_size", &labels, &mut z, tok);
+        });
+        self.cfg.picker_size = SIZES[z.min(SIZES.len() - 1)].0.into();
+        let mut o = ORDERS.iter().position(|(v, _)| *v == self.cfg.picker_group).unwrap_or(0);
+        srow(ui, tok, "Order", Some("Grouped by browser, or every profile A to Z. The picker can switch too."), |ui| {
+            let labels: Vec<&str> = ORDERS.iter().map(|(_, l)| *l).collect();
+            ui.seg("picker_group", &labels, &mut o, tok);
+        });
+        self.cfg.picker_group = ORDERS[o.min(ORDERS.len() - 1)].0.into();
+
+        sec(ui, tok, "Profiles");
+        note(ui, tok, "Turn a profile off to leave it out of the picker. Rules can still send links to it.");
+        self.profile_switches(ui, tok, "gen");
 
         sec(ui, tok, "Links");
         srow(ui, tok, "Unwrap tracking links", Some("Outlook Safe Links and Google, Facebook, YouTube and Slack redirects open as the real link."), |ui| {
@@ -633,23 +654,22 @@ impl Settings {
             self.cfg.default_target = None;
         }
 
-        // Sites.
-        sec(ui, tok, "Sites");
-        note(ui, tok, "Links to these sites open in this profile. Domain covers its subdomains too.");
+        sec(ui, tok, "Rules");
+        note(ui, tok, "Links that match open in this profile. App rules name the app the link was clicked in; site and URL rules are checked first.");
         let mut rules = std::mem::take(&mut self.cfg.rules);
         let mut gone = None;
         let mut any = false;
+        let labels: Vec<&str> = RuleKind::ALL.iter().map(|k| k.label()).collect();
         for (i, r) in rules.iter_mut().enumerate() {
-            if r.target != t.id || r.kind == RuleKind::Source {
+            if r.target != t.id {
                 continue;
             }
             any = true;
             hrow(ui, |ui| {
                 ui.switch(&format!("rule_on{i}"), &mut r.enabled, tok);
-                let mut k = KINDS.iter().position(|(kind, _)| *kind == r.kind).unwrap_or(0);
-                let labels: Vec<&str> = KINDS.iter().map(|(_, l)| *l).collect();
-                if ui.width(104.0).dropdown(&format!("rule_kind{i}"), &labels, &mut k) {
-                    r.kind = KINDS[k].0;
+                let mut k = RuleKind::ALL.iter().position(|kind| *kind == r.kind).unwrap_or(0);
+                if ui.width(170.0).dropdown(&format!("rule_kind{i}"), &labels, &mut k) {
+                    r.kind = RuleKind::ALL[k];
                 }
                 let free = ui.row_free() - DEL_W - ui.lay.gap;
                 ui.width(free);
@@ -661,47 +681,20 @@ impl Settings {
             if r.kind == RuleKind::Regex && !r.pattern.is_empty() && crate::regex::Regex::new(&r.pattern).is_err() {
                 let y = ui.cursor_y();
                 let b = ui.bounds();
-                ui.text_at(11.0, "Not a valid regular expression", ui.px(b.x + 150.0), ui.px(y + 6.0), tok.er, false);
+                ui.text_at(11.0, "Not a valid regular expression", ui.px(b.x + 220.0), ui.px(y + 6.0), tok.er, false);
                 ui.space(16.0);
             }
         }
         if !any {
-            note(ui, tok, "No sites yet.");
+            note(ui, tok, "No rules yet. Add one, or tick \u{201c}Remember\u{201d} in the picker.");
         }
-        if hrow(ui, |ui| ui.cbutton("site_add", "Add site", Some("plus"), false, tok)) {
-            rules.push(Rule { kind: RuleKind::Domain, pattern: String::new(), target: t.id.clone(), enabled: true });
-            self.focus_next = Some(format!("rule{}", rules.len() - 1));
-        }
-
-        // Apps.
-        sec(ui, tok, "Apps");
-        note(ui, tok, "Links clicked in these apps open in this profile. Site rules come first.");
-        let mut any = false;
-        for (i, r) in rules.iter_mut().enumerate() {
-            if r.target != t.id || r.kind != RuleKind::Source {
-                continue;
-            }
-            any = true;
-            hrow(ui, |ui| {
-                ui.switch(&format!("rule_on{i}"), &mut r.enabled, tok);
-                let free = ui.row_free() - DEL_W - ui.lay.gap;
-                ui.width(free);
-                self.field(ui, &format!("rule{i}"), &mut r.pattern);
-                if del(ui, tok, &format!("rule_del{i}")) {
-                    gone = Some(i);
-                }
-            });
-        }
-        if !any {
-            note(ui, tok, "No apps yet.");
-        }
-        let (mut pick, mut type_) = (false, false);
+        let (mut add, mut pick) = (false, false);
         hrow(ui, |ui| {
+            add = ui.cbutton("rule_add", "Add rule", Some("plus"), false, tok);
             pick = ui.cbutton("app_pick", "Pick a running app\u{2026}", Some("window"), false, tok);
-            type_ = ui.cbutton("app_add", "Type a name", Some("plus"), false, tok);
         });
-        if type_ {
-            rules.push(Rule { kind: RuleKind::Source, pattern: String::new(), target: t.id.clone(), enabled: true });
+        if add {
+            rules.push(Rule { kind: RuleKind::Domain, pattern: String::new(), target: t.id.clone(), enabled: true });
             self.focus_next = Some(format!("rule{}", rules.len() - 1));
         }
         if let Some(i) = gone {
@@ -715,6 +708,12 @@ impl Settings {
             apps.retain(|a| !a.eq_ignore_ascii_case(crate::platform::APP_NAME));
             self.modal = Some(AppPicker { apps, search: TextState::default(), top: 0 });
             self.focus_next = Some("app_search".into());
+        }
+    }
+
+    fn profile_switches(&mut self, ui: &mut Ui, tok: &Tok, id: &str) {
+        if let Some(i) = profile_rows(ui, tok, &mut self.pics, &self.targets, id) {
+            set_hidden(&mut self.cfg, &mut self.targets[i], None);
         }
     }
 

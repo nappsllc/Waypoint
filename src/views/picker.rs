@@ -1,57 +1,186 @@
-//! The profile picker: the link, one row per browser profile (click,
-//! 1–9, or arrows and Enter), whether to remember the choice, and Copy
-//! link / Settings / Cancel.
+//! The profile picker: the link, a tile per browser profile (the
+//! browser's icon with the profile's picture, its name and e-mail), grouped
+//! by browser or A to Z; click, 1–9, or arrows and Enter. Below: remember
+//! the choice, Add rule (a rule built in place), Copy link, Settings.
 
 use super::*;
-use crate::config::{self, Rule, RuleKind};
-use crate::ui::KeyIn;
+use crate::config::{self, Config, Rule, RuleKind};
+use crate::ui::{KeyIn, TextState};
 use crate::wind::key;
 use std::time::Instant;
 
-const W: u32 = 440;
 const PAD: f32 = 18.0;
-const HEAD_H: f32 = 78.0;
-const ROW: f32 = 48.0;
-const MAX_ROWS: usize = 8;
+const HEAD_H: f32 = 84.0;
+const GROUP_H: f32 = 30.0;
+const GAP: f32 = 10.0;
+const COLS: usize = 5;
 const REMEMBER_H: f32 = 64.0;
 const FOOT_H: f32 = 52.0;
+const CTL: f32 = 28.0;
+const GROUPS: [(&str, &str); 2] = [("browser", "By browser"), ("name", "A\u{2013}Z")];
+
+/// Tile width, height and icon size for a picker size.
+fn tile_of(size: &str) -> (f32, f32, f32) {
+    match size {
+        "small" => (96.0, 104.0, 40.0),
+        "large" => (144.0, 156.0, 72.0),
+        _ => (118.0, 128.0, 54.0),
+    }
+}
+
+/// What the grid shows, in content coordinates (y from the grid's top).
+enum Item {
+    /// A browser's heading: the first target of the group (for its icon).
+    Head { x: f32, y: f32, t: usize },
+    /// Target `t`, the `n`th tile in order.
+    Tile { r: FRect, t: usize, n: usize },
+}
+
+/// The "Add rule" sheet.
+struct Sheet {
+    kind: usize,
+    pattern: TextState,
+    target: usize,
+}
 
 struct Picker {
     url: String,
     host: String,
     source: Option<String>,
     targets: Vec<Target>,
+    cfg: Config,
+    /// Targets in tile order.
+    order: Vec<usize>,
+    items: Vec<Item>,
+    content_h: f32,
+    /// Position in `order`.
     sel: usize,
-    /// The first row shown (the list scrolls by whole rows).
-    top: usize,
+    scroll: f32,
+    view_h: f32,
     remember: usize,
     th: Theme,
+    pics: Pics,
+    sheet: Option<Sheet>,
     chosen: Option<usize>,
     cancel: bool,
     settings: bool,
     copied: Option<Instant>,
     error: Option<String>,
+    focus_next: Option<&'static str>,
+    w: f32,
 }
 
 impl Picker {
-    fn rows(&self) -> usize {
-        self.targets.len().clamp(1, MAX_ROWS)
+    fn tile(&self) -> (f32, f32, f32) {
+        tile_of(&self.cfg.picker_size)
     }
 
-    fn height(&self) -> u32 {
-        (HEAD_H + self.rows() as f32 * ROW + 8.0 + REMEMBER_H + FOOT_H) as u32
+    fn by_name(&self) -> bool {
+        self.cfg.picker_group == "name"
     }
 
-    fn select(&mut self, i: usize) {
-        if self.targets.is_empty() {
+    fn cols(&self) -> usize {
+        self.targets.len().clamp(3, COLS)
+    }
+
+    /// Lay the tiles out for the current grouping.
+    fn layout(&mut self) {
+        let (tw, th, _) = self.tile();
+        let cols = self.cols();
+        let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
+        if self.by_name() {
+            let mut all: Vec<usize> = (0..self.targets.len()).collect();
+            all.sort_by_key(|&i| display_name(&self.targets[i]).to_lowercase());
+            groups.push((String::new(), all));
+        } else {
+            for (i, t) in self.targets.iter().enumerate() {
+                match groups.iter_mut().find(|g| g.0 == t.browser) {
+                    Some(g) => g.1.push(i),
+                    None => groups.push((t.browser.clone(), vec![i])),
+                }
+            }
+        }
+        let keep = self.order.get(self.sel).copied();
+        self.items.clear();
+        self.order.clear();
+        // Groups flow like words: a group that fits in what is left of the
+        // line goes beside the one before it; a longer one starts a line.
+        let (mut y, mut col) = (0.0f32, 0usize);
+        let heads = !self.by_name();
+        let line_h = |rows: usize| (if heads { GROUP_H } else { 0.0 }) + rows as f32 * (th + GAP);
+        let mut cur_h = 0.0f32;
+        for (_, list) in &groups {
+            if col > 0 && col + list.len() > cols {
+                y += cur_h;
+                col = 0;
+                cur_h = 0.0;
+            }
+            let x0 = col as f32 * (tw + GAP);
+            if heads {
+                self.items.push(Item::Head { x: x0, y, t: list[0] });
+            }
+            let ty = y + if heads { GROUP_H } else { 0.0 };
+            let span = if col == 0 { cols } else { cols - col };
+            for (k, &t) in list.iter().enumerate() {
+                let (c, row) = (k % span, k / span);
+                let r = FRect { x: x0 + c as f32 * (tw + GAP), y: ty + row as f32 * (th + GAP), w: tw, h: th };
+                self.items.push(Item::Tile { r, t, n: self.order.len() });
+                self.order.push(t);
+            }
+            let rows = list.len().div_ceil(span);
+            cur_h = cur_h.max(line_h(rows));
+            col += list.len().min(span);
+            if rows > 1 || col >= cols {
+                y += cur_h;
+                col = 0;
+                cur_h = 0.0;
+            }
+        }
+        y += cur_h;
+        self.content_h = (y - GAP).max(0.0);
+        self.sel = keep.and_then(|t| self.order.iter().position(|&o| o == t)).unwrap_or(0);
+    }
+
+    fn tile_rect(&self, n: usize) -> Option<FRect> {
+        self.items.iter().find_map(|it| match it {
+            Item::Tile { r, n: m, .. } if *m == n => Some(*r),
+            _ => None,
+        })
+    }
+
+    /// Select the `n`th tile and scroll it into view.
+    fn select(&mut self, n: usize) {
+        if self.order.is_empty() {
             return;
         }
-        self.sel = i.min(self.targets.len() - 1);
-        let rows = self.rows();
-        if self.sel < self.top {
-            self.top = self.sel;
-        } else if self.sel >= self.top + rows {
-            self.top = self.sel + 1 - rows;
+        self.sel = n.min(self.order.len() - 1);
+        if let Some(r) = self.tile_rect(self.sel) {
+            if r.y < self.scroll {
+                self.scroll = (r.y - GROUP_H).max(0.0);
+            } else if r.y1() > self.scroll + self.view_h {
+                self.scroll = r.y1() - self.view_h;
+            }
+        }
+    }
+
+    /// The tile above or below the selected one, nearest in x.
+    fn step_row(&mut self, down: bool) {
+        let Some(cur) = self.tile_rect(self.sel) else { return };
+        let cx = cur.x + cur.w / 2.0;
+        let mut best: Option<(f32, f32, usize)> = None;
+        for it in &self.items {
+            let Item::Tile { r, n, .. } = it else { continue };
+            let dy = if down { r.y - cur.y } else { cur.y - r.y };
+            if dy <= 1.0 {
+                continue;
+            }
+            let dx = (r.x + r.w / 2.0 - cx).abs();
+            if best.is_none_or(|(by, bx, _)| dy < by - 1.0 || ((dy - by).abs() <= 1.0 && dx < bx)) {
+                best = Some((dy, dx, *n));
+            }
+        }
+        if let Some((_, _, n)) = best {
+            self.select(n);
         }
     }
 
@@ -64,28 +193,62 @@ impl Picker {
         v
     }
 
-    /// Open the link in target `i`; the window closes when it started.
-    fn open(&mut self, i: usize) {
-        let Some(t) = self.targets.get(i) else { return };
-        match crate::launch::open(t, &self.url) {
+    /// Add `rule` first (the newest choice wins), replacing one just like it.
+    fn add_rule(&mut self, rule: Rule) {
+        let mut cfg = config::load();
+        cfg.rules.retain(|r| !(r.kind == rule.kind && r.pattern.eq_ignore_ascii_case(&rule.pattern) && r.target == rule.target));
+        cfg.rules.insert(0, rule);
+        if let Err(e) = config::save(&cfg) {
+            self.error = Some(format!("Could not save the rule: {e}"));
+        }
+    }
+
+    /// Open the link in target `t`; the window closes when it started.
+    fn open(&mut self, t: usize) {
+        if self.chosen.is_some() {
+            return;
+        }
+        let Some(target) = self.targets.get(t).cloned() else { return };
+        match crate::launch::open(&target, &self.url) {
             Ok(()) => {
-                config::remember_last(&t.id, self.source.as_deref());
+                config::remember_last(&target.id, self.source.as_deref());
                 let rule = match (self.remember, &self.source) {
                     (1, _) => Some((RuleKind::Domain, site_of(&self.host))),
                     (2, Some(app)) => Some((RuleKind::Source, crate::router::app_name(app))),
                     _ => None,
                 };
                 if let Some((kind, pattern)) = rule {
-                    let mut cfg = config::load();
-                    cfg.rules.retain(|r| !(r.kind == kind && r.pattern.eq_ignore_ascii_case(&pattern)));
-                    // The newest choice wins over older rules.
-                    cfg.rules.insert(0, Rule { kind, pattern, target: t.id.clone(), enabled: true });
-                    let _ = config::save(&cfg);
+                    self.add_rule(Rule { kind, pattern, target: target.id.clone(), enabled: true });
                 }
-                self.chosen = Some(i);
+                self.chosen = Some(t);
             }
             Err(e) => self.error = Some(e),
         }
+    }
+
+    /// What a new rule of `kind` would say for this link.
+    fn suggest(&self, kind: RuleKind) -> String {
+        let site = site_of(&self.host);
+        let bare = {
+            let u = self.url.split(['?', '#']).next().unwrap_or(&self.url);
+            let u = u.split_once("://").map_or(u, |(_, r)| r);
+            u.strip_prefix("www.").unwrap_or(u).trim_end_matches('/').to_string()
+        };
+        match kind {
+            RuleKind::Domain | RuleKind::Contains | RuleKind::EndsWith => site,
+            RuleKind::StartsWith => bare,
+            RuleKind::Wildcard => format!("{site}/*"),
+            RuleKind::Regex => format!("^https?://([a-z0-9-]+\\.)*{}/", site.replace('.', "\\.")),
+            RuleKind::Source => self.source.as_deref().map(crate::router::app_name).unwrap_or_default(),
+        }
+    }
+
+    fn open_sheet(&mut self) {
+        let kind = 0;
+        let pattern = TextState::new(&self.suggest(RuleKind::ALL[kind]));
+        let target = self.order.get(self.sel).copied().unwrap_or(0);
+        self.sheet = Some(Sheet { kind, pattern, target });
+        self.focus_next = Some("rule_pattern");
     }
 }
 
@@ -101,104 +264,145 @@ impl Page for Picker {
 
     fn paint(&mut self, ui: &mut Ui, (w, h): (f32, f32)) {
         let tok = compact(ui);
+        self.w = w;
+        if let Some(id) = self.focus_next.take() {
+            ui.focus.focus(id);
+        }
+        ui.enabled = self.sheet.is_none();
         fill_rect(ui, FRect { x: 0.0, y: 0.0, w, h }, tok.win);
         let inner = w - 2.0 * PAD;
+        if self.targets.is_empty() {
+            ui.text_at(12.5, "No browsers found. Add one in Settings.", ui.px(PAD), ui.px(HEAD_H + 20.0), tok.tx2, false);
+        }
 
-        // The link.
+        // Keys: arrows, 1–9; Enter and Esc come back through `after`.
+        if self.sheet.is_none() {
+            for ev in &ui.input.keys.clone() {
+                match *ev {
+                    KeyIn::Key { vk, mods } if !mods.ctrl && !mods.alt => match vk {
+                        key::LEFT => self.select(self.sel.saturating_sub(1)),
+                        key::RIGHT => self.select(self.sel + 1),
+                        key::UP => self.step_row(false),
+                        key::DOWN => self.step_row(true),
+                        key::HOME => self.select(0),
+                        key::END => self.select(usize::MAX),
+                        _ => {}
+                    },
+                    KeyIn::Text(c @ '1'..='9') => {
+                        let n = c as usize - '1' as usize;
+                        if let Some(&t) = self.order.get(n) {
+                            self.open(t);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        // The tiles.
+        let (_, _, icon) = self.tile();
+        let grid_w = self.cols() as f32 * (self.tile().0 + GAP) - GAP;
+        let gx = ((w - grid_w) / 2.0).round();
+        let view = FRect { x: 0.0, y: HEAD_H, w, h: self.view_h };
+        let max = (self.content_h - self.view_h).max(0.0);
+        if ui.input.wheel != 0 && hovered(ui, view) {
+            self.scroll -= ui.input.wheel as f32 / 120.0 * 48.0;
+        }
+        self.scroll = self.scroll.clamp(0.0, max);
+        let oy = HEAD_H - self.scroll;
+        let saved_clip = ui.input_clip;
+        ui.input_clip = Some(phys(ui, view));
+        let mut click = None;
+        let mut hover_sel = None;
+        let items = std::mem::take(&mut self.items);
+        for it in &items {
+            match *it {
+                Item::Head { x, y, t } => {
+                    let y = oy + y;
+                    if y + GROUP_H < view.y || y > view.y1() {
+                        continue;
+                    }
+                    let tg = &self.targets[t];
+                    let x = gx + x + 4.0;
+                    browser_icon(ui, &mut self.pics, tg, x, y + 6.0, 16.0);
+                    let name = ui.fit_text(12.0, &tg.browser, grid_w - (x - gx) - 24.0);
+                    ui.text_at(12.0, &name, ui.px(x + 22.0), ui.px(y + 14.0), tok.tx2, true);
+                }
+                Item::Tile { r, t, n } => {
+                    let r = FRect { x: gx + r.x, y: oy + r.y, ..r };
+                    if r.y1() < view.y || r.y > view.y1() {
+                        continue;
+                    }
+                    let hov = hovered(ui, r);
+                    if hov && ui.input.moved {
+                        hover_sel = Some(n);
+                    }
+                    if self.sel == n {
+                        fill_rounded(ui, r, 10.0, tok.acbg);
+                        let p = phys(ui, r);
+                        ui.fb.stroke_rounded(p, ui.px(10.0), ui.px(1.0), tok.acrg);
+                    } else if hov {
+                        fill_rounded(ui, r, 10.0, tok.hv);
+                    }
+                    if pressed(ui, r) {
+                        click = Some(t);
+                    }
+                    self.paint_tile(ui, &tok, r, t, n, icon);
+                }
+            }
+        }
+        self.items = items;
+        ui.input_clip = saved_clip;
+        if let Some(n) = hover_sel {
+            self.sel = n;
+        }
+        // The edges of a scrolled grid.
+        if max > 0.0 {
+            let th = view.h * view.h / self.content_h;
+            let ty = view.y + (view.h - th) * self.scroll / max;
+            fill_rounded(ui, FRect { x: w - 6.0, y: ty, w: 3.0, h: th }, 1.5, tok.bd);
+        }
+        // The header and everything below the grid cover tiles scrolled
+        // past its edges.
+        let below = HEAD_H + self.view_h;
+        fill_rect(ui, FRect { x: 0.0, y: below, w, h: h - below }, tok.win);
+        fill_rect(ui, FRect { x: 0.0, y: 0.0, w, h: HEAD_H - 4.0 }, tok.win);
+        // The link, and the grouping at the right.
+        let gl: Vec<&str> = GROUPS.iter().map(|g| g.1).collect();
+        let gw = ui.seg_width(&gl);
+        let text_w = inner - gw - 16.0;
         let from = match &self.source {
             Some(app) => format!("Link from {}", crate::router::app_label(app)),
             None => "Open link".to_string(),
         };
-        let from = ui.fit_text(11.5, &from, inner);
+        let from = ui.fit_text(11.5, &from, text_w);
         ui.text_at(11.5, &from, ui.px(PAD), ui.px(PAD + 6.0), tok.tx2, false);
         let host = if self.host.is_empty() { self.url.clone() } else { self.host.clone() };
-        let host = ui.fit_text(15.0, &host, inner);
-        ui.text_at(15.0, &host, ui.px(PAD), ui.px(PAD + 28.0), tok.tx, true);
+        let host = ui.fit_text(16.0, &host, text_w);
+        ui.text_at(16.0, &host, ui.px(PAD), ui.px(PAD + 29.0), tok.tx, true);
         let url = ui.fit_text(11.0, &self.url, inner);
-        ui.text_at(11.0, &url, ui.px(PAD), ui.px(PAD + 48.0), tok.tx3, false);
-
-        // Keys: arrows, 1–9; Enter and Esc come back through `after`.
-        for ev in &ui.input.keys {
-            match *ev {
-                KeyIn::Key { vk, mods } if !mods.ctrl && !mods.alt => match vk {
-                    key::UP => self.select(self.sel.saturating_sub(1)),
-                    key::DOWN => self.select(self.sel + 1),
-                    key::HOME => self.select(0),
-                    key::END => self.select(usize::MAX),
-                    _ => {}
-                },
-                KeyIn::Text(c @ '1'..='9') => {
-                    let i = c as usize - '1' as usize;
-                    if i < self.targets.len() {
-                        self.chosen_key(i);
-                    }
-                }
-                _ => {}
-            }
-        }
-        if ui.input.wheel != 0 && self.targets.len() > MAX_ROWS {
-            let max = self.targets.len() - MAX_ROWS;
-            self.top = if ui.input.wheel > 0 { self.top.saturating_sub(1) } else { (self.top + 1).min(max) };
+        ui.text_at(11.0, &url, ui.px(PAD), ui.px(PAD + 52.0), tok.tx3, false);
+        let mut g = GROUPS.iter().position(|g| g.0 == self.cfg.picker_group).unwrap_or(0);
+        ui.area(FRect { x: w - PAD - gw, y: PAD - 4.0, w: gw, h: CTL }, |ui| {
+            ui.seg("group", &gl, &mut g, &tok);
+        });
+        if GROUPS[g].0 != self.cfg.picker_group {
+            self.cfg.picker_group = GROUPS[g].0.into();
+            let mut c = config::load();
+            c.picker_group = self.cfg.picker_group.clone();
+            let _ = config::save(&c);
+            self.layout();
+            self.scroll = 0.0;
+            let s = self.sel;
+            self.select(s);
         }
 
-        // The profiles.
-        let y0 = HEAD_H;
-        if self.targets.is_empty() {
-            let msg = "No browsers found. Add one in Settings.";
-            ui.text_at(12.5, msg, ui.px(PAD), ui.px(y0 + ROW / 2.0), tok.tx2, false);
-        }
-        let mut click = None;
-        for (row, i) in (self.top..self.targets.len()).take(MAX_ROWS).enumerate() {
-            let r = FRect { x: 8.0, y: y0 + row as f32 * ROW, w: w - 16.0, h: ROW - 4.0 };
-            let hov = hovered(ui, r);
-            if hov && ui.input.moved {
-                self.sel = i;
-            }
-            if self.sel == i {
-                fill_rounded(ui, r, 8.0, tok.acbg);
-                let p = phys(ui, r);
-                ui.fb.stroke_rounded(p, ui.px(8.0), ui.px(1.0), tok.acrg);
-            } else if hov {
-                fill_rounded(ui, r, 8.0, tok.hv);
-            }
-            if pressed(ui, r) {
-                click = Some(i);
-            }
-            let t = &self.targets[i];
-            let cy = r.y + r.h / 2.0;
-            avatar(ui, t, r.x + 10.0 + 15.0, cy, 30.0);
-            let tx = r.x + 10.0 + 30.0 + 12.0;
-            let tw = r.x1() - tx - 40.0;
-            let name = t.profile.clone().unwrap_or_else(|| t.browser.clone());
-            let name = ui.fit_text(13.0, &name, tw);
-            ui.text_at(13.0, &name, ui.px(tx), ui.px(cy - 8.0), tok.tx, true);
-            let sub = match (&t.profile, &t.email) {
-                (Some(_), Some(e)) => format!("{} \u{b7} {e}", t.browser),
-                (Some(_), None) => t.browser.clone(),
-                (None, _) => "Browser".to_string(),
-            };
-            let sub = ui.fit_text(11.0, &sub, tw);
-            ui.text_at(11.0, &sub, ui.px(tx), ui.px(cy + 9.0), tok.tx2, false);
-            if i < 9 {
-                let kr = FRect { x: r.x1() - 12.0 - 22.0, y: cy - 11.0, w: 22.0, h: 22.0 };
-                fill_rounded(ui, kr, 5.0, tok.key_bg);
-                text_centered(ui, 11.5, &(i + 1).to_string(), kr.x + kr.w / 2.0, cy, tok.key_tx, true);
-            }
-        }
-        if let Some(i) = click {
-            self.chosen_key(i);
-        }
-        // More rows than fit: a thin scroll mark.
-        let rows = self.rows();
-        if self.targets.len() > rows {
-            let track = rows as f32 * ROW;
-            let th = track * rows as f32 / self.targets.len() as f32;
-            let ty = y0 + track * self.top as f32 / self.targets.len() as f32;
-            fill_rounded(ui, FRect { x: w - 5.0, y: ty, w: 3.0, h: th }, 1.5, tok.bd);
+        if let Some(t) = click {
+            self.open(t);
         }
 
         // Remember the choice.
-        let ry = y0 + rows as f32 * ROW + 8.0;
+        let ry = below + 8.0;
         line(ui, PAD, ry, inner, 1.0, tok.sep);
         ui.text_at(11.5, "Remember the choice for", ui.px(PAD), ui.px(ry + 18.0), tok.tx2, false);
         let labels = self.remember_labels();
@@ -216,7 +420,7 @@ impl Page for Picker {
         // Footer.
         let fy = h - FOOT_H;
         line(ui, 0.0, fy, w, 1.0, tok.sep);
-        let bar = FRect { x: PAD, y: fy + (FOOT_H - 28.0) / 2.0, w: inner, h: 28.0 };
+        let bar = FRect { x: PAD, y: fy + (FOOT_H - CTL) / 2.0, w: inner, h: CTL };
         let copied = self.copied.is_some_and(|t| t.elapsed().as_millis() < 1500);
         ui.area(bar, |ui| {
             ui.lay.gap = 14.0;
@@ -231,33 +435,51 @@ impl Page for Picker {
                 }
             })
         });
+        let mut open_sel = false;
+        let mut add = false;
         ui.area(bar, |ui| {
             ui.lay.gap = 8.0;
             ui.row_rtl(|ui| {
-                ui.enabled = !self.targets.is_empty();
+                let on = ui.enabled;
+                ui.enabled = on && !self.targets.is_empty();
                 if ui.width(72.0).cbutton("open", "Open", None, true, &tok) {
-                    click = Some(self.sel);
+                    open_sel = true;
                 }
-                ui.enabled = true;
+                ui.enabled = on;
                 if ui.width(72.0).cbutton("cancel", "Cancel", None, false, &tok) {
                     self.cancel = true;
                 }
+                ui.enabled = on && !self.targets.is_empty();
+                add = ui.cbutton("add_rule", "Add rule\u{2026}", Some("plus"), false, &tok);
+                ui.enabled = on;
             })
         });
-        if let Some(i) = click {
-            self.chosen_key(i);
+        if open_sel && let Some(&t) = self.order.get(self.sel) {
+            self.open(t);
+        }
+        if add {
+            self.open_sheet();
         }
         if let Some(e) = &self.error {
             let e = ui.fit_text(11.0, e, inner);
             ui.text_at(11.0, &e, ui.px(PAD), ui.px(fy - 10.0), tok.er, false);
         }
+
+        if self.sheet.is_some() {
+            ui.enabled = true;
+            self.paint_sheet(ui, &tok, w, h);
+        }
     }
 
     fn after(&mut self, out: Out) {
         if out.escape {
-            self.cancel = true;
-        } else if out.enter {
-            self.chosen_key(self.sel);
+            if self.sheet.is_some() {
+                self.sheet = None;
+            } else {
+                self.cancel = true;
+            }
+        } else if out.enter && self.sheet.is_none() && let Some(&t) = self.order.get(self.sel) {
+            self.open(t);
         }
     }
 
@@ -278,12 +500,169 @@ impl Page for Picker {
 }
 
 impl Picker {
-    /// A row was chosen by click, number or Enter.
-    fn chosen_key(&mut self, i: usize) {
-        if self.chosen.is_none() {
-            self.open(i);
+    /// One tile's insides: the browser icon with the profile's picture on
+    /// its corner, the name, the e-mail (or the browser), the 1–9 key.
+    fn paint_tile(&mut self, ui: &mut Ui, tok: &Tok, r: FRect, t: usize, n: usize, icon: f32) {
+        let tg = self.targets[t].clone();
+        let ix = r.x + (r.w - icon) / 2.0;
+        let iy = r.y + 14.0;
+        browser_icon(ui, &mut self.pics, &tg, ix, iy, icon);
+        if tg.profile.as_ref().is_some_and(|p| *p != tg.browser) {
+            let d = (icon * 0.5).round();
+            let (cx, cy) = (ix + icon - d * 0.32, iy + icon - d * 0.32);
+            ui.fb.fill_circle(ui.px(cx), ui.px(cy), ui.px(d / 2.0 + 2.5), tok.win);
+            profile_badge(ui, &mut self.pics, &tg, cx, cy, d);
+        }
+        let tw = r.w - 14.0;
+        let name_y = iy + icon + 18.0;
+        let name = ui.fit_text(12.5, display_name(&tg), tw);
+        text_centered(ui, 12.5, &name, r.x + r.w / 2.0, name_y, tok.tx, true);
+        let sub = match (&tg.email, &tg.profile, self.by_name()) {
+            (Some(e), _, _) => e.clone(),
+            (None, Some(_), true) => tg.browser.clone(),
+            (None, Some(_), false) => String::new(),
+            (None, None, _) => "Browser".into(),
+        };
+        if !sub.is_empty() {
+            let sub = ui.fit_text(10.5, &sub, tw);
+            text_centered(ui, 10.5, &sub, r.x + r.w / 2.0, name_y + 16.0, tok.tx2, false);
+        }
+        if n < 9 {
+            let kr = FRect { x: r.x + 7.0, y: r.y + 7.0, w: 18.0, h: 18.0 };
+            fill_rounded(ui, kr, 5.0, tok.key_bg);
+            text_centered(ui, 10.5, &(n + 1).to_string(), kr.x + kr.w / 2.0, kr.y + kr.h / 2.0, tok.key_tx, true);
         }
     }
+
+    /// The Add rule sheet: "When [URL contains] [text]", "Open in
+    /// [profile]", whether it matches this link, Cancel / Add and open.
+    fn paint_sheet(&mut self, ui: &mut Ui, tok: &Tok, w: f32, h: f32) {
+        let names: Vec<String> = self.targets.iter().map(|t| t.label()).collect();
+        let Some(sh) = self.sheet.as_mut() else { return };
+        let cw = (w - 24.0).min(460.0);
+        let ch = 236.0;
+        let card = FRect { x: ((w - cw) / 2.0).round(), y: ((h - ch) / 2.0).round(), w: cw, h: ch };
+        ui.modal_card(card);
+        fill_rounded(ui, card, 12.0, tok.win);
+        let p = phys(ui, card);
+        ui.fb.stroke_rounded(p, ui.px(12.0), ui.px(1.0), tok.sep);
+        let pad = 20.0;
+        let inner = cw - 2.0 * pad;
+        let x = card.x + pad;
+        ui.text_at(14.0, "New rule", ui.px(x), ui.px(card.y + pad + 8.0), tok.tx, true);
+        let label_w = 64.0;
+
+        // When [kind] [pattern]
+        let y1 = card.y + pad + 34.0;
+        ui.text_at(12.0, "When", ui.px(x), ui.px(y1 + CTL / 2.0), tok.tx2, false);
+        let kinds: Vec<&str> = RuleKind::ALL.iter().map(|k| k.label()).collect();
+        let mut k = sh.kind;
+        let mut kind_changed = false;
+        let mut pattern_area = FRect { x: 0.0, y: y1, w: 0.0, h: CTL };
+        ui.area(FRect { x: x + label_w, y: y1, w: inner - label_w, h: CTL }, |ui| {
+            ui.lay.gap = 8.0;
+            ui.row(|ui| {
+                kind_changed = ui.width(164.0).dropdown("rule_kind", &kinds, &mut k);
+                let free = ui.row_free();
+                let r = ui.alloc(Some(free), CTL);
+                pattern_area = FRect { x: r.x / ui.k, y: y1, w: r.w / ui.k, h: CTL };
+            })
+        });
+        // Open in [profile]
+        let y2 = y1 + CTL + 12.0;
+        ui.text_at(12.0, "Open in", ui.px(x), ui.px(y2 + CTL / 2.0), tok.tx2, false);
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut tsel = sh.target;
+        ui.area(FRect { x: x + label_w, y: y2, w: inner - label_w, h: CTL }, |ui| {
+            ui.row(|ui| {
+                ui.width(inner - label_w).dropdown("rule_target", &refs, &mut tsel);
+            })
+        });
+        sh.target = tsel;
+        // The pattern field last, so the dropdown lists draw over nothing
+        // that comes after them.
+        let mut st = std::mem::take(&mut sh.pattern);
+        ui.area(pattern_area, |ui| {
+            ui.text_field("rule_pattern", &mut st);
+        });
+        if kind_changed {
+            sh.kind = k;
+            let kind = RuleKind::ALL[k];
+            let s = self.suggest(kind);
+            st = TextState::new(&s);
+        }
+        let Some(sh) = self.sheet.as_mut() else { return };
+        sh.pattern = st;
+        let kind = RuleKind::ALL[sh.kind];
+        let rule = Rule {
+            kind,
+            pattern: sh.pattern.text.trim().to_string(),
+            target: self.targets.get(sh.target).map(|t| t.id.clone()).unwrap_or_default(),
+            enabled: true,
+        };
+        // Does it match this link?
+        let y3 = y2 + CTL + 16.0;
+        let bad_regex = kind == RuleKind::Regex && crate::regex::Regex::new(&rule.pattern).is_err();
+        let matches = !rule.pattern.is_empty() && crate::router::rule_matches(&rule, &self.url, &self.host, self.source.as_deref());
+        let (msg, c, icon) = if rule.pattern.is_empty() {
+            ("Type what to match", tok.tx2, "info")
+        } else if bad_regex {
+            ("Not a valid regular expression", tok.er, "alert")
+        } else if matches {
+            ("Matches this link", ui.theme.success, "okc")
+        } else {
+            ("Does not match this link (it still applies to others)", tok.tx2, "info")
+        };
+        let s = ui.px(14.0);
+        let (ix, iy) = (ui.px(x + label_w), ui.px(y3 + 7.0) - s / 2.0);
+        crate::icon_path::draw_icon(&mut ui.fb, icon, ix, iy, s, c);
+        ui.text_at(11.5, msg, ui.px(x + label_w + 20.0), ui.px(y3 + 7.0), c, false);
+
+        let bar = FRect { x, y: card.y1() - pad - CTL, w: inner, h: CTL };
+        let ok = !rule.pattern.is_empty() && !bad_regex && !rule.target.is_empty();
+        let (mut cancel, mut add, mut add_open) = (false, false, false);
+        ui.area(bar, |ui| {
+            ui.lay.gap = 8.0;
+            ui.row_rtl(|ui| {
+                ui.enabled = ok;
+                add_open = ui.cbutton("rule_add_open", "Add and open", None, matches, tok);
+                add = ui.cbutton("rule_add", "Add rule", None, !matches, tok);
+                ui.enabled = true;
+                cancel = ui.width(76.0).cbutton("rule_cancel", "Cancel", None, false, tok);
+            })
+        });
+        if cancel {
+            self.sheet = None;
+        } else if add || add_open {
+            let t = self.sheet.as_ref().map(|s| s.target).unwrap_or(0);
+            self.add_rule(rule);
+            self.sheet = None;
+            if add_open {
+                self.remember = 0;
+                self.open(t);
+            }
+        }
+    }
+}
+
+/// The window size for `n` targets at the configured tile size.
+fn window_size(cfg: &Config, p: &mut Picker) -> (u32, u32, f32) {
+    let (tw, th, _) = tile_of(&cfg.picker_size);
+    let cols = p.cols();
+    let w = (2.0 * PAD + cols as f32 * (tw + GAP) - GAP).max(480.0);
+    // Room for both groupings, up to three rows and a bit (the rest scrolls).
+    let mut tallest: f32 = 0.0;
+    for g in ["browser", "name"] {
+        p.cfg.picker_group = g.into();
+        p.layout();
+        tallest = tallest.max(p.content_h);
+    }
+    p.cfg.picker_group = cfg.picker_group.clone();
+    p.layout();
+    let cap = 3.0 * (th + GAP) + GROUP_H + th * 0.4;
+    let view_h = tallest.clamp(th, cap);
+    let h = HEAD_H + view_h + 8.0 + REMEMBER_H + FOOT_H;
+    (w.round() as u32, h.round() as u32, view_h)
 }
 
 /// Show the picker for `url` (opened from `source`) until a profile is
@@ -295,25 +674,35 @@ pub fn run(url: String, source: Option<String>) {
     let targets = if shown.is_empty() { all } else { shown };
     // Start on the profile used last.
     let last = config::load_state().last.map(|l| l.target);
-    let sel = last.and_then(|id| targets.iter().position(|t| t.id == id)).unwrap_or(0);
     let mut p = Picker {
         host: crate::router::host_of(&url),
         url,
         source,
         targets,
+        cfg: cfg.clone(),
+        order: Vec::new(),
+        items: Vec::new(),
+        content_h: 0.0,
         sel: 0,
-        top: 0,
+        scroll: 0.0,
+        view_h: 0.0,
         remember: 0,
         th: crate::theme::resolve(&cfg),
+        pics: Pics::default(),
+        sheet: None,
         chosen: None,
         cancel: false,
         settings: false,
         copied: None,
         error: None,
+        focus_next: None,
+        w: 0.0,
     };
-    p.select(sel);
-    let h = p.height();
-    run_page(&mut p, "Open with", W, h, true);
+    let (w, h, view_h) = window_size(&cfg, &mut p);
+    p.view_h = view_h;
+    let start = last.and_then(|id| p.targets.iter().position(|t| t.id == id)).and_then(|t| p.order.iter().position(|&o| o == t));
+    p.select(start.unwrap_or(0));
+    run_page(&mut p, "Open with", w, h, true);
     if p.settings {
         crate::platform::spawn_self(&["--settings"]);
     }

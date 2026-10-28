@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod anyhow;
+mod appicon;
 mod browsers;
 mod config;
 mod dirs;
@@ -74,7 +75,8 @@ const HELP: &str = "Waypoint — open every link in the right browser and profil
 Usage:
   waypoint <url>          route a link (this is what the OS calls)
   waypoint --pick <url> [--source <app>]   always show the picker
-  waypoint --settings     open settings
+  waypoint --settings     open settings (the welcome the first time)
+  waypoint --welcome      show the welcome again
   waypoint --register     make Waypoint the default browser
   waypoint --unregister   stop being the default browser
   waypoint --register --quiet   (Windows) list Waypoint as a browser, open nothing
@@ -137,10 +139,15 @@ fn main() {
         }
         return;
     }
-    if flag("--settings") {
+    if flag("--welcome") {
+        let mut st = config::load_state();
+        st.welcomed = false;
+        let _ = config::save_state(&st);
+    }
+    if flag("--settings") || flag("--welcome") {
         #[cfg(target_os = "macos")]
         mac::install_handler();
-        views::run_settings();
+        views::run_home();
         return;
     }
     if let Some(raw) = value("--pick") {
@@ -167,6 +174,6 @@ fn main() {
         #[cfg(target_os = "macos")]
         None => mac::run_agent(),
         #[cfg(not(target_os = "macos"))]
-        None => views::run_settings(),
+        None => views::run_home(),
     }
 }

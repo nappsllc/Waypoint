@@ -16,6 +16,10 @@ pub enum RuleKind {
     Contains,
     /// Name of the app that opened the link (glob).
     Source,
+    /// The URL (scheme and `www.` ignored) starts with the pattern.
+    StartsWith,
+    /// The URL without its query and fragment, or the host, ends with the pattern.
+    EndsWith,
 }
 
 #[derive(Clone, Debug)]
@@ -52,6 +56,12 @@ pub struct Config {
     pub theme: String,
     /// Accent colour `#rrggbb`; empty for the theme's own.
     pub accent: String,
+    /// Picker tiles: "small", "medium" or "large".
+    pub picker_size: String,
+    /// Picker order: "browser" (grouped by browser) or "name" (A to Z).
+    pub picker_group: String,
+    /// Stay in the tray between links (off: start per link, then exit).
+    pub keep_in_tray: bool,
 }
 
 
@@ -86,6 +96,9 @@ impl Default for Config {
             unwrap_links: true,
             theme: "system".into(),
             accent: String::new(),
+            picker_size: "medium".into(),
+            picker_group: "browser".into(),
+            keep_in_tray: false,
         }
     }
 }
@@ -123,6 +136,8 @@ pub struct State {
     pub last: Option<LastOpen>,
     /// Linux: the default browser before we took over, restored on unregister.
     pub previous_default: Option<String>,
+    /// The first-run welcome was shown (finished or skipped).
+    pub welcomed: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -184,11 +199,37 @@ impl RuleKind {
             RuleKind::Regex => "regex",
             RuleKind::Contains => "contains",
             RuleKind::Source => "source",
+            RuleKind::StartsWith => "startsWith",
+            RuleKind::EndsWith => "endsWith",
         }
     }
 
+    /// How the rule reads in the UI: "<label> <pattern>".
+    pub fn label(self) -> &'static str {
+        match self {
+            RuleKind::Domain => "Site is",
+            RuleKind::Contains => "URL contains",
+            RuleKind::StartsWith => "URL starts with",
+            RuleKind::EndsWith => "URL ends with",
+            RuleKind::Wildcard => "URL matches pattern",
+            RuleKind::Regex => "URL matches regex",
+            RuleKind::Source => "App is",
+        }
+    }
+
+    /// Every kind, in the order the UI lists them.
+    pub const ALL: [RuleKind; 7] = [
+        RuleKind::Domain,
+        RuleKind::Contains,
+        RuleKind::StartsWith,
+        RuleKind::EndsWith,
+        RuleKind::Wildcard,
+        RuleKind::Regex,
+        RuleKind::Source,
+    ];
+
     fn parse(s: &str) -> Option<RuleKind> {
-        [RuleKind::Domain, RuleKind::Wildcard, RuleKind::Regex, RuleKind::Contains, RuleKind::Source].into_iter().find(|k| k.name() == s)
+        RuleKind::ALL.into_iter().find(|k| k.name() == s)
     }
 }
 
@@ -235,6 +276,9 @@ impl Config {
             ("unwrapLinks", self.unwrap_links.into()),
             ("theme", self.theme.as_str().into()),
             ("accent", self.accent.as_str().into()),
+            ("pickerSize", self.picker_size.as_str().into()),
+            ("pickerGroup", self.picker_group.as_str().into()),
+            ("keepInTray", self.keep_in_tray.into()),
         ])
     }
 
@@ -253,6 +297,9 @@ impl Config {
             unwrap_links: b("unwrapLinks", d.unwrap_links),
             theme: str_of(v, "theme").unwrap_or(d.theme),
             accent: str_of(v, "accent").unwrap_or(d.accent),
+            picker_size: str_of(v, "pickerSize").unwrap_or(d.picker_size),
+            picker_group: str_of(v, "pickerGroup").unwrap_or(d.picker_group),
+            keep_in_tray: b("keepInTray", d.keep_in_tray),
         }
     }
 }
@@ -262,7 +309,7 @@ impl State {
         let last = self.last.as_ref().map_or(Value::Null, |l| {
             obj(vec![("target", l.target.as_str().into()), ("source", l.source.clone().into()), ("at", l.at.into())])
         });
-        obj(vec![("last", last), ("previousDefault", self.previous_default.clone().into())])
+        obj(vec![("last", last), ("previousDefault", self.previous_default.clone().into()), ("welcomed", self.welcomed.into())])
     }
 
     fn from_json(v: &Value) -> State {
@@ -273,7 +320,11 @@ impl State {
                 at: u64::try_from(l.get("at")?.as_i64()?).ok()?,
             })
         });
-        State { last, previous_default: str_of(v, "previousDefault") }
+        State {
+            last,
+            previous_default: str_of(v, "previousDefault"),
+            welcomed: v.get("welcomed").and_then(Value::as_bool).unwrap_or(false),
+        }
     }
 }
 

@@ -3,9 +3,12 @@
 
 mod picker;
 mod settings;
+mod welcome;
 
 pub use picker::run as run_picker;
-pub use settings::run as run_settings;
+
+use crate::appicon::Img;
+use std::collections::HashMap;
 
 use crate::browsers::Target;
 use crate::objects::FRect;
@@ -60,13 +63,15 @@ impl<P: Page> Host<'_, P> {
             let mut ui = Ui::new(fb, &th, &self.input, &mut self.focus, &mut clip, k, area);
             self.page.paint(&mut ui, (area.w, area.h));
             let out = ui.finish();
+            // A click or key may have changed what the page shows: one more pass.
+            let acted = self.input.released.is_some() || !self.input.keys.is_empty();
             self.input.end_frame();
             self.page.after(out);
             if self.page.done() {
                 self.closing = true;
                 return;
             }
-            if !out.redraw {
+            if !out.redraw && !acted {
                 return;
             }
         }
@@ -244,4 +249,190 @@ fn compact(ui: &mut Ui) -> Tok {
     ui.ctl_h = 28.0;
     ui.field_fill = Some(if th.dark { tok.sf2 } else { C4::rgb(255, 255, 255) });
     tok
+}
+
+// --- Pictures: browser icons and profile photos ------------------------------
+
+/// Browser icons and account pictures, loaded on first use at the size
+/// drawn (physical px) and kept for the window's life.
+#[derive(Default)]
+struct Pics {
+    cache: HashMap<String, Option<Img>>,
+}
+
+impl Pics {
+    fn browser(&mut self, t: &Target, px: u32) -> Option<&Img> {
+        // One icon per program (every Chrome profile shares Chrome's).
+        let key = format!("b{px}:{}", t.launch.app_bundle.as_deref().unwrap_or(&t.launch.exe).display());
+        self.cache
+            .entry(key)
+            .or_insert_with(|| crate::appicon::browser(t, px * 2).map(|i| resample(&i, px)))
+            .as_ref()
+    }
+
+    fn picture(&mut self, t: &Target, px: u32) -> Option<&Img> {
+        let path = t.picture.as_ref()?;
+        let key = format!("p{px}:{}", path.display());
+        self.cache.entry(key).or_insert_with(|| crate::appicon::png(path).map(|i| resample(&i, px))).as_ref()
+    }
+}
+
+/// `img` scaled to `px` square (box filter on premultiplied colour).
+fn resample(img: &Img, px: u32) -> Img {
+    let (sw, sh) = (img.w as f32, img.h as f32);
+    let mut out = vec![0u8; (px * px * 4) as usize];
+    let (fx, fy) = (sw / px as f32, sh / px as f32);
+    for y in 0..px {
+        let (y0, y1) = ((y as f32 * fy) as u32, (((y + 1) as f32 * fy).ceil() as u32).clamp(1, img.h));
+        for x in 0..px {
+            let (x0, x1) = ((x as f32 * fx) as u32, (((x + 1) as f32 * fx).ceil() as u32).clamp(1, img.w));
+            let mut acc = [0u32; 4];
+            let mut n = 0u32;
+            for sy in y0.min(y1 - 1)..y1 {
+                for sx in x0.min(x1 - 1)..x1 {
+                    let i = ((sy * img.w + sx) * 4) as usize;
+                    let a = img.rgba[i + 3] as u32;
+                    acc[0] += img.rgba[i] as u32 * a;
+                    acc[1] += img.rgba[i + 1] as u32 * a;
+                    acc[2] += img.rgba[i + 2] as u32 * a;
+                    acc[3] += a;
+                    n += 1;
+                }
+            }
+            let o = ((y * px + x) * 4) as usize;
+            if let Some(q) = std::num::NonZeroU32::new(acc[3]) {
+                for c in 0..3 {
+                    out[o + c] = (acc[c] / q).min(255) as u8;
+                }
+                out[o + 3] = (acc[3] / n.max(1)).min(255) as u8;
+            }
+        }
+    }
+    Img { w: px, h: px, rgba: out }
+}
+
+/// Draw `img` with its top-left at physical (x, y); `round` clips it to
+/// the inscribed circle (anti-aliased).
+fn blit(ui: &mut Ui, img: &Img, x: f32, y: f32, round: bool) {
+    let (x0, y0) = (x.round() as i32, y.round() as i32);
+    let r = img.w as f32 / 2.0;
+    for py in 0..img.h {
+        for px in 0..img.w {
+            let i = ((py * img.w + px) * 4) as usize;
+            let mut a = img.rgba[i + 3] as f32;
+            if round {
+                let (dx, dy) = (px as f32 + 0.5 - r, py as f32 + 0.5 - r);
+                let cov = (r - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0);
+                a *= cov;
+            }
+            if a < 1.0 {
+                continue;
+            }
+            let c = C4::new(img.rgba[i], img.rgba[i + 1], img.rgba[i + 2], a as u8);
+            ui.fb.blend_px(x0 + px as i32, y0 + py as i32, c);
+        }
+    }
+}
+
+/// The browser's own icon, `size` logical px square at (x, y); a rounded
+/// tile with its initial when the icon cannot be read.
+fn browser_icon(ui: &mut Ui, pics: &mut Pics, t: &Target, x: f32, y: f32, size: f32) {
+    let px = ui.px(size).round().max(8.0) as u32;
+    let (ox, oy) = (ui.px(x), ui.px(y));
+    if let Some(img) = pics.browser(t, px) {
+        blit(ui, img, ox, oy, false);
+        return;
+    }
+    let r = FRect { x, y, w: size, h: size };
+    fill_rounded(ui, r, size * 0.22, C4::rgb(0x5b, 0x7c, 0xfa));
+    let s = size * 0.62;
+    let (ix, iy) = (ui.px(x + (size - s) / 2.0), ui.px(y + (size - s) / 2.0));
+    let ps = ui.px(s);
+    crate::icon_path::draw_icon(&mut ui.fb, "globe", ix, iy, ps, C4::rgb(255, 255, 255));
+}
+
+/// A profile's picture, else its coloured initial: `d` logical px across,
+/// centred on (cx, cy).
+fn profile_badge(ui: &mut Ui, pics: &mut Pics, t: &Target, cx: f32, cy: f32, d: f32) {
+    let px = ui.px(d).round().max(8.0) as u32;
+    let (x, y) = (ui.px(cx) - px as f32 / 2.0, ui.px(cy) - px as f32 / 2.0);
+    if let Some(img) = pics.picture(t, px) {
+        blit(ui, img, x, y, true);
+    } else {
+        avatar(ui, t, cx, cy, d);
+    }
+}
+
+/// The name a target goes by: the profile, else the browser.
+fn display_name(t: &Target) -> &str {
+    t.profile.as_deref().unwrap_or(&t.browser)
+}
+
+/// A profile at list size: the browser icon `d` across with its x at
+/// `x`, centred on `cy`, and the profile's picture on its corner.
+fn profile_icon(ui: &mut Ui, pics: &mut Pics, t: &Target, x: f32, cy: f32, d: f32) {
+    browser_icon(ui, pics, t, x, cy - d / 2.0, d);
+    if t.profile.as_ref().is_some_and(|p| *p != t.browser) {
+        let b = (d * 0.56).round();
+        let (bx, by) = (x + d - b * 0.3, cy + d / 2.0 - b * 0.3);
+        let bg = Tok::of(ui.theme).win;
+        ui.fb.fill_circle(ui.px(bx), ui.px(by), ui.px(b / 2.0 + 1.5), bg);
+        profile_badge(ui, pics, t, bx, by, b);
+    }
+}
+
+/// One row per profile: its icon, name, browser (and e-mail) and an on/off
+/// switch (off: hidden from the picker). Returns the row whose switch flipped.
+fn profile_rows(ui: &mut Ui, tok: &Tok, pics: &mut Pics, targets: &[Target], id: &str) -> Option<usize> {
+    let mut flip = None;
+    for (i, t) in targets.iter().enumerate() {
+        let y = ui.cursor_y();
+        let b = ui.bounds();
+        let mut on = !t.hidden;
+        let g = ui.lay.gap;
+        ui.row(|ui| {
+            ui.lay.gap = 8.0;
+            ui.alloc(Some(ui.row_free() - 44.0), 34.0);
+            if ui.switch(&format!("{id}_show{i}"), &mut on, tok) {
+                flip = Some(i);
+            }
+            ui.lay.gap = g;
+        });
+        ui.space(4.0);
+        let cy = y + 17.0;
+        profile_icon(ui, pics, t, b.x + 2.0, cy, 26.0);
+        let k = if t.hidden { 0.5 } else { 1.0 };
+        let tx = b.x + 40.0;
+        let tw = b.w - 100.0;
+        let name = ui.fit_text(12.5, display_name(t), tw);
+        ui.text_at(12.5, &name, ui.px(tx), ui.px(cy - 7.0), tok.tx.fade(k), false);
+        let sub = match &t.email {
+            Some(e) if t.profile.is_some() => format!("{} \u{b7} {e}", t.browser),
+            _ => t.browser.clone(),
+        };
+        let sub = ui.fit_text(10.5, &sub, tw);
+        ui.text_at(10.5, &sub, ui.px(tx), ui.px(cy + 8.0), tok.tx3.fade(k), false);
+    }
+    flip
+}
+
+/// Show or hide `t` in the picker (`None`: flip it).
+fn set_hidden(cfg: &mut crate::config::Config, t: &mut Target, hide: Option<bool>) {
+    let hide = hide.unwrap_or(!t.hidden);
+    t.hidden = hide;
+    cfg.hidden.retain(|h| h != &t.id);
+    if hide {
+        cfg.hidden.push(t.id.clone());
+    }
+}
+
+/// Opened by hand: the welcome the first time, Settings after that.
+pub fn run_home() {
+    if !crate::config::load_state().welcomed {
+        if welcome::run() {
+            settings::run();
+        }
+        return;
+    }
+    settings::run();
 }

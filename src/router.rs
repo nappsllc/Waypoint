@@ -217,7 +217,21 @@ pub fn rule_matches(rule: &Rule, url: &str, host: &str, source: Option<&str>) ->
         RuleKind::Regex => crate::regex::Regex::new(pat).is_ok_and(|r| r.is_match(url)),
         RuleKind::Contains => url.to_lowercase().contains(&pat.to_lowercase()),
         RuleKind::Source => source.is_some_and(|s| glob(&app_name(pat), &app_name(s))),
+        RuleKind::StartsWith => bare(url).starts_with(&bare(pat)),
+        RuleKind::EndsWith => {
+            let p = pat.to_lowercase();
+            let p = p.trim_end_matches('/');
+            let path = url.split(['?', '#']).next().unwrap_or(url).to_lowercase();
+            path.trim_end_matches('/').ends_with(p) || host.ends_with(p)
+        }
     }
+}
+
+/// Lowercase, without the scheme and a leading `www.`.
+fn bare(s: &str) -> String {
+    let s = s.trim().to_lowercase();
+    let s = s.split_once("://").map_or(s.as_str(), |(_, r)| r);
+    s.strip_prefix("www.").unwrap_or(s).to_string()
 }
 
 pub fn is_loopback(host: &str) -> bool {
@@ -274,7 +288,7 @@ pub fn decide(
         .chain(cfg.rules.iter().enumerate().filter(|(_, r)| r.kind == RuleKind::Source));
     for (i, rule) in ordered {
         if rule.enabled && exists(&rule.target) && rule_matches(rule, &url, &host, source) {
-            let reason = format!("Rule {}: {} \u{201c}{}\u{201d}", i + 1, kind_label(rule.kind), rule.pattern);
+            let reason = format!("Rule {}: {} \u{201c}{}\u{201d}", i + 1, rule.kind.label(), rule.pattern);
             return Decision { url, target: Some(rule.target.clone()), reason };
         }
     }
@@ -305,16 +319,6 @@ pub fn decide(
     Decision { url, target: None, reason: "No rule matched: ask".into() }
 }
 
-fn kind_label(k: RuleKind) -> &'static str {
-    match k {
-        RuleKind::Domain => "domain",
-        RuleKind::Wildcard => "wildcard",
-        RuleKind::Regex => "regex",
-        RuleKind::Contains => "contains",
-        RuleKind::Source => "from app",
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]
 mod tests {
@@ -343,6 +347,12 @@ mod tests {
         assert!(rule_matches(&rule(RuleKind::Regex, r"docs\.github", "t"), u, &h, None));
         assert!(rule_matches(&rule(RuleKind::Source, "kiro", "t"), u, &h, Some("Kiro.exe")));
         assert!(!rule_matches(&rule(RuleKind::Source, "kiro", "t"), u, &h, None));
+        assert!(rule_matches(&rule(RuleKind::StartsWith, "docs.github.com/en", "t"), u, &h, None));
+        assert!(rule_matches(&rule(RuleKind::StartsWith, "https://www.Docs.GitHub.com/", "t"), u, &h, None));
+        assert!(!rule_matches(&rule(RuleKind::StartsWith, "github.com", "t"), u, &h, None));
+        assert!(rule_matches(&rule(RuleKind::EndsWith, "/en", "t"), u, &h, None));
+        assert!(rule_matches(&rule(RuleKind::EndsWith, "github.com", "t"), u, &h, None));
+        assert!(!rule_matches(&rule(RuleKind::EndsWith, "x=1", "t"), u, &h, None));
     }
 
     #[test]
