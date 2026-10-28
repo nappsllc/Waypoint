@@ -234,6 +234,17 @@ fn bare(s: &str) -> String {
     s.strip_prefix("www.").unwrap_or(s).to_string()
 }
 
+/// Whether an app (as `source_app` names it) is a web browser.
+pub fn is_browser(app: &str) -> bool {
+    const BROWSERS: &[&str] = &[
+        "msedge", "microsoft edge", "microsoft-edge", "microsoft-edge-stable", "chrome", "google chrome",
+        "google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "firefox", "firefox-esr",
+        "brave", "brave browser", "brave-browser", "opera", "vivaldi", "vivaldi-bin", "arc", "safari",
+        "librewolf", "waterfox", "floorp", "zen", "thorium", "browser", "iexplore",
+    ];
+    BROWSERS.contains(&app_name(app).as_str())
+}
+
 pub fn is_loopback(host: &str) -> bool {
     host == "localhost" || host.ends_with(".localhost") || host.starts_with("127.") || host == "::1"
 }
@@ -297,6 +308,10 @@ pub fn decide(
         && let Some(last) = &state.last {
             let fresh = now.saturating_sub(last.at) <= cfg.follow_minutes * 60;
             // Only follow the app that started the flow, when we know it.
+            // A browser in front tells us nothing: the user just clicked
+            // through the previous hop there (Kiro's AWS step starts while
+            // Edge has the focus).
+            let source = source.filter(|s| !is_browser(s));
             let same_app = match (source, last.source.as_deref()) {
                 (Some(a), Some(b)) => app_name(a) == app_name(b),
                 _ => true,
@@ -388,6 +403,11 @@ mod tests {
         assert!(decide(&cfg, &known, &st, "http://localhost:1/cb", Some("Slack"), 1100).target.is_none());
         assert!(decide(&cfg, &known, &st, "http://localhost:1/cb", Some("Kiro"), 1000 + 301).target.is_none());
         assert!(decide(&cfg, &known, &st, "https://news.ycombinator.com", Some("Kiro"), 1100).target.is_none());
+        // Kiro's second hop opens while the browser has the focus.
+        let d = decide(&cfg, &known, &st, "https://oidc.us-east-2.amazonaws.com/authorize?x=1", Some("msedge"), 1100);
+        assert_eq!(d.target.as_deref(), Some("chrome:Profile 1"));
+        let d = decide(&cfg, &known, &st, "https://oidc.us-east-2.amazonaws.com/authorize?x=1", Some("Microsoft Edge"), 1100);
+        assert_eq!(d.target.as_deref(), Some("chrome:Profile 1"));
     }
 
     #[test]
