@@ -197,6 +197,11 @@ the next minutes goes to the same profile, whatever the site. Links from
 other apps still go through their own rules or the picker. While it runs,
 the rule shows the time left and a *Stop* button.
 
+Two accounts for the same app (a free one and a work one)? Hold **Shift**
+as you click the app's *Sign in* and pick the other profile: the rest of
+that sign-in follows the profile you picked, and the rule is back to its
+own profile afterwards.
+
 You don't need a proxy, and nothing is intercepted. It's just routing.
 
 ## Moving a link that's already in a browser

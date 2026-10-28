@@ -209,7 +209,10 @@ impl Picker {
         let Some(target) = self.targets.get(t).cloned() else { return };
         match crate::launch::open(&target, &self.url) {
             Ok(()) => {
-                config::remember_last(&target.id, self.source.as_deref(), 0, None);
+                // An app rule that routes all links: the series goes on in the
+                // profile picked for it.
+                let (follow, rule) = crate::router::routing_for_pick(&self.cfg, &self.url, self.source.as_deref());
+                config::remember_last(&target.id, self.source.as_deref(), follow, rule);
                 self.chosen = Some(t);
             }
             Err(e) => self.error = Some(e),

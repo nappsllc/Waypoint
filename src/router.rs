@@ -1,4 +1,4 @@
-//! Decides where a link goes: rules first, then a rule routing all links for a while, then the default.
+//! Decides where a link goes: a series of links a rule is routing, then rules, then the default.
 
 use crate::config::{Config, Rule, RuleKind, State};
 /// Scheme of a URL-looking string, lowercased (`https`, `file`, ...).
@@ -273,7 +273,19 @@ fn following<'a>(cfg: &'a Config, state: &State, source: Option<&str>, now: u64)
         return None;
     }
     // The rule is still there and routing (turning it off stops it).
-    cfg.rules.iter().find(|r| r.enabled && r.route_all && r.target == last.target && last.rule.as_deref() == Some(&r.key()))
+    // Its window goes to the profile the series started in, which is the
+    // rule's own or the one picked for it (Shift).
+    cfg.rules.iter().find(|r| r.enabled && r.route_all && last.rule.as_deref() == Some(&r.key()))
+}
+
+/// The routing an app rule starts for a link from `source` opened in a
+/// profile picked by hand: the same series, in the picked profile.
+pub fn routing_for_pick(cfg: &Config, url: &str, source: Option<&str>) -> (u64, Option<String>) {
+    let host = host_of(url);
+    cfg.rules
+        .iter()
+        .find(|r| r.enabled && r.route_all && r.kind == RuleKind::Source && rule_matches(r, url, &host, source))
+        .map_or((0, None), routing)
 }
 
 /// What opening a link by `rule` starts: seconds of routing all links.
@@ -293,6 +305,16 @@ pub fn decide(
     let host = host_of(&url);
     let exists = |id: &str| known.iter().any(|k| k == id);
 
+    // A series of links running wins: it is the same login, in the
+    // profile it started in.
+    if let Some(rule) = following(cfg, state, source, now)
+        && let Some(last) = state.last.as_ref().filter(|l| exists(&l.target))
+    {
+        let reason = format!("Right after {} \u{201c}{}\u{201d}", rule.kind.label(), rule.pattern);
+        let (follow, rule_key) = routing(rule);
+        return Decision { url, target: Some(last.target.clone()), reason, follow, rule: rule_key };
+    }
+
     // Site rules win over app rules; within each group the first match wins.
     let ordered = cfg
         .rules
@@ -306,12 +328,6 @@ pub fn decide(
             let (follow, rule_key) = routing(rule);
             return Decision { url, target: Some(rule.target.clone()), reason, follow, rule: rule_key };
         }
-    }
-
-    if let Some(rule) = following(cfg, state, source, now).filter(|r| exists(&r.target)) {
-        let reason = format!("Right after {} \u{201c}{}\u{201d}", rule.kind.label(), rule.pattern);
-        let (follow, rule_key) = routing(rule);
-        return Decision { url, target: Some(rule.target.clone()), reason, follow, rule: rule_key };
     }
 
     if let Some(t) = cfg.default_target.as_deref().filter(|t| exists(t)) {
@@ -412,6 +428,28 @@ mod tests {
         // A profile picked by hand routes nothing more.
         st.last = Some(LastOpen { target: "chrome:Profile 1".into(), source: Some("Kiro".into()), at: 1000, ..Default::default() });
         assert!(decide(&cfg, &known, &st, "https://x.com", Some("msedge"), 1100).target.is_none());
+    }
+
+    #[test]
+    fn a_profile_picked_for_an_app_rule_takes_its_series() {
+        let mut cfg = Config::default();
+        let mut kiro = rule(RuleKind::Source, "kiro", "free");
+        kiro.route_all = true;
+        cfg.rules = vec![kiro, rule(RuleKind::Domain, "amazonaws.com", "other")];
+        let known = vec!["free".to_string(), "corp".to_string(), "other".to_string()];
+        // Shift: the picker; corp is picked for Kiro's first link.
+        let (follow, key) = routing_for_pick(&cfg, "https://app.kiro.dev/signin", Some("Kiro"));
+        assert_eq!(follow, 120);
+        let mut st = State::default();
+        st.last = Some(LastOpen { target: "corp".into(), source: Some("Kiro".into()), at: 1000, follow, rule: key });
+        // The AWS step goes to corp, over the Kiro rule and a site rule.
+        let d = decide(&cfg, &known, &st, "https://oidc.us-east-2.amazonaws.com/authorize", Some("Kiro"), 1010);
+        assert_eq!(d.target.as_deref(), Some("corp"));
+        // Afterwards the rule is back.
+        let d = decide(&cfg, &known, &st, "https://app.kiro.dev/signin", Some("Kiro"), 1000 + 121);
+        assert_eq!(d.target.as_deref(), Some("free"));
+        // Picked for another app: no series.
+        assert_eq!(routing_for_pick(&cfg, "https://x.com", Some("Slack")), (0, None));
     }
 
     #[test]
