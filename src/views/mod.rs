@@ -284,6 +284,18 @@ impl Pics {
         self.cache.entry(key).or_insert_with(|| crate::appicon::app(name, px * 2).map(|i| crate::appicon::resample(&i, px))).as_ref()
     }
 
+    /// Waypoint's own icon.
+    fn logo(&mut self, px: u32) -> Option<&Img> {
+        let key = format!("logo{px}");
+        self.cache
+            .entry(key)
+            .or_insert_with(|| {
+                let png = crate::pngfile::decode(include_bytes!("../../assets/icon-256.png")).ok()?;
+                Some(crate::appicon::resample(&crate::appicon::Img { w: png.w, h: png.h, rgba: png.rgba }, px))
+            })
+            .as_ref()
+    }
+
     fn picture(&mut self, t: &Target, px: u32) -> Option<&Img> {
         let path = t.picture.as_ref()?;
         let key = format!("p{px}:{}", path.display());

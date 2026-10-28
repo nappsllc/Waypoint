@@ -39,6 +39,10 @@ const ORDERS: [(&str, &str); 2] = [("browser", "By browser"), ("name", "A\u{2013
 /// How long a rule routes all links.
 const ROUTE_FOR: [(u64, &str); 3] = [(1, "1 min"), (2, "2 min"), (5, "5 min")];
 const THEMES: [(&str, &str); 3] = [("system", "System"), ("light", "Light"), ("dark", "Dark")];
+/// The About page's place in `section` (pinned at the rail's foot).
+const ABOUT: usize = usize::MAX;
+const MORE_APPS: &str = "https://powernapps.net/r/waypoint";
+const BLURB: &str = "A fast, tiny link router. Every link opens in the right browser and profile, by your rules or a quick pick. Runs on Windows, macOS and Linux, and never asks you to sign in.";
 
 /// Where an update stands (shared with its worker thread).
 #[derive(Clone, PartialEq)]
@@ -66,7 +70,7 @@ struct Settings {
     saved: String,
     changed: Option<Instant>,
     targets: Vec<Target>,
-    /// 0: General; 1..: `targets[section - 1]`.
+    /// 0: General; 1..: `targets[section - 1]`; [`ABOUT`].
     section: usize,
     scroll: Vec<f32>,
     content_h: f32,
@@ -168,9 +172,17 @@ impl Settings {
             note(ui, tok, "The Microsoft Store keeps Waypoint up to date.");
             return;
         }
-        srow(ui, tok, "Check for updates", Some("Once a day, quietly. Nothing is installed until you click Update."), |ui| {
+        srow(ui, tok, "Check for updates automatically", Some("Once a day, quietly. Nothing is installed until you click Update."), |ui| {
             ui.switch("auto_update", &mut self.cfg.auto_update, tok);
         });
+        // The version and Check now live in About; news shows here too.
+        if matches!(self.upd(), Upd::Available(_) | Upd::Installing(_) | Upd::Failed(_) | Upd::Restart(_)) {
+            self.update_row(ui, tok);
+        }
+    }
+
+    /// Where the update stands, and its button.
+    fn update_row(&mut self, ui: &mut Ui, tok: &Tok) {
         let manual = self.upd_kind == update::Kind::Manual;
         let here = update::VERSION;
         let (label, help, button): (String, Option<String>, Option<(&str, bool)>) = match self.upd() {
@@ -238,11 +250,16 @@ impl Settings {
             let id = self.current().map(|t| t.id.clone());
             self.targets = crate::browsers::detect(&self.cfg);
             self.scroll.resize(self.targets.len() + 1, 0.0);
-            self.section = id.and_then(|id| self.targets.iter().position(|t| t.id == id)).map_or(0, |i| i + 1);
+            if self.section != ABOUT {
+                self.section = id.and_then(|id| self.targets.iter().position(|t| t.id == id)).map_or(0, |i| i + 1);
+            }
         }
     }
 
     fn current(&self) -> Option<&Target> {
+        if self.section == ABOUT {
+            return None;
+        }
         self.section.checked_sub(1).and_then(|i| self.targets.get(i))
     }
 
@@ -339,6 +356,30 @@ fn del(ui: &mut Ui, tok: &Tok, id: &str) -> bool {
     ui.width(DEL_W).cbutton(id, "", Some("trash"), false, tok)
 }
 
+/// A rail item's fill (selected or hovered); its text colour, and
+/// whether it was clicked.
+fn rail_item(ui: &mut Ui, tok: &Tok, r: FRect, on: bool) -> (C4, bool) {
+    let hov = hovered(ui, r);
+    if on {
+        fill_rounded(ui, r, 8.0, tok.acbg);
+        let p = phys(ui, r);
+        ui.fb.stroke_rounded(p, ui.px(8.0), ui.px(1.0), tok.acrg);
+    } else if hov {
+        fill_rounded(ui, r, 8.0, tok.hv);
+    }
+    let c = if on { tok.acfg } else if hov { tok.ich } else { tok.tx };
+    (c, pressed(ui, r))
+}
+
+/// A rail item's icon and name.
+fn rail_label(ui: &mut Ui, r: FRect, icon: &str, name: &str, c: C4) {
+    let cy = r.y + r.h / 2.0;
+    let s = ui.px(16.0);
+    let (ix, iy) = (ui.px(r.x + 11.0), ui.px(cy) - s / 2.0);
+    crate::icon_path::draw_icon(&mut ui.fb, icon, ix, iy, s, c);
+    ui.text_at(12.5, name, ui.px(r.x + 38.0), ui.px(cy), c, false);
+}
+
 // --- Painting ---------------------------------------------------------------
 
 impl Page for Settings {
@@ -423,7 +464,9 @@ impl Settings {
     fn rail(&mut self, ui: &mut Ui, tok: &Tok, h: f32) {
         fill_rect(ui, FRect { x: 0.0, y: 0.0, w: RAIL_W, h }, tok.side);
         line(ui, RAIL_W - 1.0, 0.0, 1.0, h, tok.sep);
-        let area = FRect { x: 10.0, y: 12.0, w: RAIL_W - 20.0, h: h - 24.0 };
+        // About sits at the foot; the list above it scrolls.
+        let foot = FRect { x: 10.0, y: h - 12.0 - RAIL_ITEM, w: RAIL_W - 20.0, h: RAIL_ITEM };
+        let area = FRect { x: 10.0, y: 12.0, w: RAIL_W - 20.0, h: foot.y - 8.0 - 12.0 };
         // Profiles past the bottom scroll.
         let full = RAIL_PITCH + 26.0 + RAIL_PITCH * self.targets.len() as f32;
         let max = (full - area.h).max(0.0);
@@ -449,27 +492,15 @@ impl Settings {
             if r.y < area.y - 1.0 || r.y1() > area.y1() + 1.0 {
                 continue;
             }
-            let on = i == self.section;
-            let hov = hovered(ui, r);
-            if on {
-                fill_rounded(ui, r, 8.0, tok.acbg);
-                let p = phys(ui, r);
-                ui.fb.stroke_rounded(p, ui.px(8.0), ui.px(1.0), tok.acrg);
-            } else if hov {
-                fill_rounded(ui, r, 8.0, tok.hv);
-            }
-            if pressed(ui, r) {
+            let (c, hit) = rail_item(ui, tok, r, i == self.section);
+            if hit {
                 pick = Some(i);
             }
-            let c = if on { tok.acfg } else if hov { tok.ich } else { tok.tx };
             let cy = r.y + r.h / 2.0;
             let tx = r.x + 38.0;
             let tw = r.x1() - tx - 6.0;
             if i == 0 {
-                let s = ui.px(16.0);
-                let (ix, iy) = (ui.px(r.x + 11.0), ui.px(cy) - s / 2.0);
-                crate::icon_path::draw_icon(&mut ui.fb, "set-sliders", ix, iy, s, c);
-                ui.text_at(12.5, "General", ui.px(tx), ui.px(cy), c, false);
+                rail_label(ui, r, "set-sliders", "General", c);
                 continue;
             }
             let t = &self.targets[i - 1];
@@ -487,6 +518,16 @@ impl Settings {
             }
         }
         ui.input_clip = saved;
+        let (c, hit) = rail_item(ui, tok, foot, self.section == ABOUT);
+        if hit {
+            pick = Some(ABOUT);
+        }
+        rail_label(ui, foot, "info", "About", c);
+        // A dot when a new version is out.
+        if matches!(self.upd(), Upd::Available(_)) {
+            let (dx, dy) = (ui.px(foot.x1() - 14.0), ui.px(foot.y + foot.h / 2.0));
+            ui.fb.fill_circle(dx, dy, ui.px(3.5), tok.acfg);
+        }
         if let Some(i) = pick {
             self.section = i;
         }
@@ -499,7 +540,8 @@ impl Settings {
         let x = RAIL_W + PAD_X;
         let cy = HDR_H / 2.0;
         let Some(t) = self.current().cloned() else {
-            ui.text_at(15.0, "General", ui.px(x), ui.px(cy), tok.tx, true);
+            let title = if self.section == ABOUT { "About" } else { "General" };
+            ui.text_at(15.0, title, ui.px(x), ui.px(cy), tok.tx, true);
             return;
         };
         profile_icon(ui, &mut self.pics, &t, x, cy, 32.0);
@@ -558,6 +600,10 @@ impl Settings {
 
     fn body(&mut self, ui: &mut Ui, tok: &Tok, w: f32, h: f32) {
         let vp = FRect { x: RAIL_W, y: HDR_H, w: w - RAIL_W, h: h - HDR_H - FOOT_H };
+        if self.section == ABOUT {
+            self.content_h = 0.0;
+            return self.about(ui, tok, vp);
+        }
         let sec_i = self.section.min(self.scroll.len() - 1);
         let max = (self.content_h - vp.h).max(0.0);
         if ui.input.wheel != 0 && hovered(ui, vp) {
@@ -732,6 +778,90 @@ impl Settings {
         if let Some(p) = pick {
             self.cfg.accent = p;
         }
+    }
+
+    // --- About --------------------------------------------------------------
+
+    /// The app, its version (and Check for updates), what it is, more apps
+    /// and the fine print: Rustshot's About page.
+    fn about(&mut self, ui: &mut Ui, tok: &Tok, vp: FRect) {
+        let x = vp.x + PAD_X;
+        let w = vp.w - 2.0 * PAD_X;
+        let top = vp.y + 24.0;
+        let icon = 64.0;
+        let px = ui.px(icon).round() as u32;
+        if let Some(img) = self.pics.logo(px) {
+            super::blit(ui, img, ui.px(x), ui.px(top), false);
+        }
+        let tx = x + icon + 18.0;
+        let tw = x + w - tx;
+        ui.text_at(18.0, "Waypoint", ui.px(tx), ui.px(top + 11.0), tok.tx, true);
+
+        // "Version 0.1.0 · Check for updates", or where the check stands.
+        let vy = top + 33.0;
+        let (news, link): (String, Option<&str>) = if !self.upd_kind.checks() {
+            ("Updates come from the Microsoft Store".into(), None)
+        } else {
+            match self.upd() {
+                Upd::Idle => (String::new(), Some("Check for updates")),
+                Upd::Checking => ("Checking\u{2026}".into(), None),
+                Upd::Latest => ("Up to date".into(), None),
+                Upd::Available(r) => (format!("{} is available", r.version), None),
+                Upd::Installing(v) => (format!("Installing {v}\u{2026}"), None),
+                // (The row below says what failed, with Try again.)
+                Upd::Failed(_) => (String::new(), None),
+                Upd::Restart(_) => ("Restarting\u{2026}".into(), None),
+            }
+        };
+        let mut ver = format!("Version {}", update::VERSION);
+        if link.is_some() || !news.is_empty() {
+            ver.push_str(" \u{b7} ");
+        }
+        let vw = ui.text_w(12.0, &ver);
+        ui.text_at(12.0, &ver, ui.px(tx), ui.px(vy), tok.tx2, false);
+        let nx = tx + vw;
+        let mut check = false;
+        match link {
+            Some(l) => {
+                check = ui.area(FRect { x: nx, y: vy - CTL / 2.0, w: tw - vw, h: CTL }, |ui| ui.row(|ui| ui.clink("about_check", l, 12.0, false, tok)));
+            }
+            None => {
+                let n = ui.fit_text(12.0, &news, tw - vw);
+                ui.text_at(12.0, &n, ui.px(nx), ui.px(vy), tok.tx2, false);
+            }
+        }
+        if check {
+            self.check_update();
+        }
+        let lines = wrap(BLURB, tw, |s| ui.text_w(12.0, s));
+        let by = vy + 20.0;
+        for (i, l) in lines.iter().enumerate() {
+            ui.text_at(12.0, l, ui.px(tx), ui.px(by + 17.0 * i as f32), tok.tx2, false);
+        }
+        let mut y = (by + 17.0 * lines.len() as f32 - 8.0).max(top + icon) + 14.0;
+
+        // Update, Try again or Download, with its details.
+        if matches!(self.upd(), Upd::Available(_) | Upd::Failed(_)) {
+            ui.area(FRect { x: tx - 2.0, y, w: tw + 2.0, h: 10_000.0 }, |ui| {
+                ui.lay.gap = 2.0;
+                self.update_row(ui, tok);
+            });
+            y += ROW_H + 15.0;
+        }
+
+        y += 6.0;
+        line(ui, x, y, w, 1.0, tok.sep);
+        y += 26.0;
+        ui.text_at(10.0, "MORE FROM POWERNAPPS", ui.px(x), ui.px(y), tok.tx3, true);
+        let label = "powernapps.net";
+        let lw = ui.text_w(12.0, label) + 19.0;
+        let more = ui.area(FRect { x: x + w - lw.ceil(), y: y - CTL / 2.0, w: lw.ceil(), h: CTL }, |ui| ui.row(|ui| ui.clink("about_more", label, 12.0, true, tok)));
+        if more && let Err(url) = crate::route(MORE_APPS, None, false) {
+            crate::platform::spawn_self(&["--pick", &url]);
+        }
+        y += 30.0;
+        ui.text_at(11.0, "\u{a9} 2026 PowerNapps \u{b7} Made in Los Angeles by Denis Platonov", ui.px(x), ui.px(y), tok.tx3, false);
+        ui.text_at(11.0, "Apache-2.0 License", ui.px(x), ui.px(y + 17.0), tok.tx3, false);
     }
 
     // --- One profile --------------------------------------------------------
