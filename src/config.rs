@@ -174,11 +174,13 @@ pub fn save_state(state: &State) -> Result<(), String> {
 /// Record the target a link was just opened in.
 pub fn remember_last(target: &str, source: Option<&str>) {
     let mut st = load_state();
-    st.last = Some(LastOpen {
-        target: target.to_string(),
-        source: source.map(str::to_string),
-        at: now(),
-    });
+    // A browser in front is not where a login flow started: keep the app
+    // that did, so its later hops still follow.
+    let source = match source {
+        Some(s) if crate::router::is_browser(s) => st.last.as_ref().and_then(|l| l.source.clone()),
+        s => s.map(str::to_string),
+    };
+    st.last = Some(LastOpen { target: target.to_string(), source, at: now() });
     let _ = save_state(&st);
 }
 
