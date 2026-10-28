@@ -6,7 +6,7 @@
 //! tokens ([`Tok`]), derived from the theme so the accent (and its
 //! override) follows.
 
-use super::controls::{fade, fill, focus_ring, is_modifier, mix, press_logic, ring, show_focus, text, tw};
+use super::controls::{fade, fill, focus_ring, is_modifier, mix, press_logic, ring, show_focus, text, text_exact, tw};
 use super::{contains, id_of, Ui};
 use crate::icon_path::draw_icon;
 use crate::objects::FRect;
@@ -145,9 +145,13 @@ impl Ui<'_> {
     /// Text at `size` (logical px) left-aligned at `x`, centred on `cy`
     /// (physical px); `bold` thickens Inter Medium towards SemiBold.
     pub fn text_at(&mut self, size: f32, s: &str, x: f32, cy: f32, c: C4, bold: bool) -> f32 {
+        // The second pass sits the same fraction of a pixel to the right
+        // wherever the text starts, so every bold label has the same weight
+        // (rounding both passes made it either 0 or 1 px apart).
+        let x = x.round();
         let w = text(self, size * CSS, s, x, cy, c);
         if bold {
-            text(self, size * CSS, s, x + self.px(0.3), cy, c);
+            text_exact(self, size * CSS, s, x + self.px(0.3), cy, c);
         }
         w
     }

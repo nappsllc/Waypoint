@@ -27,12 +27,17 @@ pub(super) fn tw(ui: &Ui, size: f32, s: &str) -> f32 {
 
 /// Draw `s` at `size` vertically centred on `cy` (physical px).
 pub(super) fn text(ui: &mut Ui, size: f32, s: &str, x: f32, cy: f32, c: C4) -> f32 {
+    text_exact(ui, size, s, x.round(), cy, c)
+}
+
+/// [`text`] with `x` as given, a fraction of a pixel included.
+pub(super) fn text_exact(ui: &mut Ui, size: f32, s: &str, x: f32, cy: f32, c: C4) -> f32 {
     let font = &crate::fonts::UI;
     let px = ui.px(size);
     let y = (cy - text_height(font, px) / 2.0).round();
-    let w = ui.fb.draw_text(font, px, s, x.round(), y, c);
+    let w = ui.fb.draw_text(font, px, s, x, y, c);
     #[cfg(test)]
-    super::preview::note_text(s, FRect { x: x.round(), y, w, h: text_height(font, px) });
+    super::preview::note_text(s, FRect { x, y, w, h: text_height(font, px) });
     w
 }
 
