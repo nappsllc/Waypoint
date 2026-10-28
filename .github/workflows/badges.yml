@@ -1,0 +1,53 @@
+name: badges
+
+# Test count and line coverage for the README badges, as shields.io
+# endpoint JSON on the `badges` branch (no third-party service).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: badges
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  badges:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - name: Install X11 headers
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxrandr-dev libxext-dev jq
+      - name: Tests with coverage
+        run: |
+          cargo llvm-cov --json --summary-only --output-path cov.json 2>&1 | tee test.log
+          passed=$(grep -E '^test result: ok\.' test.log | sed -E 's/.* ([0-9]+) passed.*/\1/' | paste -sd+ | bc)
+          pct=$(jq '.data[0].totals.lines.percent' cov.json)
+          pct=$(printf '%.0f' "$pct")
+          color=red
+          [ "$pct" -ge 50 ] && color=orange
+          [ "$pct" -ge 70 ] && color=yellow
+          [ "$pct" -ge 80 ] && color=brightgreen
+          mkdir -p out
+          printf '{"schemaVersion":1,"label":"tests","message":"%s passed","color":"brightgreen"}\n' "$passed" > out/tests.json
+          printf '{"schemaVersion":1,"label":"coverage","message":"%s%%","color":"%s"}\n' "$pct" "$color" > out/coverage.json
+          cat out/*.json
+          echo "::notice title=Coverage::$pct% of lines, $passed tests"
+      - name: Publish to the badges branch
+        run: |
+          cd out
+          git init -q -b badges
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add tests.json coverage.json
+          git commit -qm "badges for ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" badges
