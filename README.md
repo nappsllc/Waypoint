@@ -186,30 +186,41 @@ values and signatures stay intact. It accepts only `http`, `https` and
 
 ### Logins that hop between apps
 
-Kiro signs in through more than one link: it opens kiro.dev, then AWS's
-sign-in page (which goes on to Microsoft inside the browser). To keep the
-whole chain in one profile:
+Signing in to an app often takes more than one link. Kiro opens
+`app.kiro.dev/signin` first, then AWS's sign-in page
+(`oidc.us-east-2.amazonaws.com/authorize`), which goes on to Microsoft
+inside the browser. Every one of those links has to land in the same
+profile, or the login breaks. A rule can say "and route everything after
+me here for a few minutes". Here is the setup for Kiro, with the account
+you use most in Edge's *Profile 17*:
 
-1. Make an *App is* rule for the app (for example `kiro`) that opens the
-   profile you sign in with.
-2. Turn on *Then route all links here for* on that rule and pick 1, 2 or
-   5 minutes.
+| # | Rule | Opens in | Then route all links here for |
+|---|------|----------|-------------------------------|
+| 1 | *URL contains* `app.kiro.dev/signin` | Profile 17 | On, 2 min |
+| 2 | *App is* `kiro` | Profile 17 | Off |
 
-After the rule opens the app's first link, every link that app opens in
-the next minutes goes to the same profile, whatever the site. Links from
-other apps still go through their own rules or the picker. While it runs,
-the rule shows the time left and a *Stop* button.
+**1. Signing in.** You click *Sign in* in Kiro. The link matches rule 1
+(site and URL rules are checked before app rules), opens in Profile 17
+and starts a 2-minute timer. The AWS link Kiro opens next goes to
+Profile 17 too, because the timer is running, so the whole login happens
+in one profile. While it runs, the rule in Settings shows the time left
+and a *Stop* button.
 
-Want the timer only around sign-in? Put it on a site rule instead: a *URL
-contains* rule for the sign-in link (for Kiro, `app.kiro.dev/signin`) with
-*Then route all links here for* on, next to a plain *App is* rule for the
-app's everyday links. Only the sign-in starts the timer.
+**2. Everyday links.** Any other link from Kiro (docs, a pull request, a
+dashboard) matches rule 2 and opens in Profile 17 with no timer. Only a
+sign-in starts one.
 
-Two accounts for the same app (a free one and a work one)? Hold **Shift**
-as you click the app's *Sign in* and pick the other profile: the rest of
-that sign-in follows the profile you picked (for as long as the rule that
-matched the link routes), and the rule is back to its own profile
-afterwards.
+**3. The other account.** To sign in with your other account (say the
+paid work one in another profile), hold **Shift** as you click *Sign in*.
+The picker opens, even though rule 1 matches. Pick the other profile: the
+link opens there, and rule 1's 2-minute timer starts in **that** profile,
+so the AWS step follows your pick instead of going to Profile 17. When
+the timer ends, Kiro's links go back to Profile 17. The same works for
+Claude or any app that signs in through the browser.
+
+Without a URL rule, the switch also works on an *App is* rule: then every
+link the app opens in those minutes follows, not just a sign-in. Links
+from other apps are never caught by another app's timer.
 
 You don't need a proxy, and nothing is intercepted. It's just routing.
 
