@@ -109,9 +109,6 @@ pub fn route(url: &str, source: Option<&str>, force_picker: bool) -> Result<(), 
         && let Some(t) = d.target.as_deref().and_then(|id| targets.iter().find(|t| t.id == id))
             && launch::open(t, &d.url).is_ok() {
                 config::remember_last(&t.id, source, d.follow, d.rule.clone());
-                if let Some(rule) = &d.rule {
-                    config::note_recorded(rule, &router::host_of(&d.url));
-                }
                 return Ok(());
             }
     Err(d.url)

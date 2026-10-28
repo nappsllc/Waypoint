@@ -26,6 +26,26 @@ unsafe extern "system" {
     pub fn QueryFullProcessImageNameW(h: HANDLE, flags: u32, name: *mut u16, size: *mut u32) -> BOOL;
     pub fn CloseHandle(h: HANDLE) -> BOOL;
     pub fn GetCurrentApplicationUserModelId(len: *mut u32, id: *mut u16) -> i32;
+    pub fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> HANDLE;
+    pub fn Process32FirstW(snap: HANDLE, entry: *mut PROCESSENTRY32W) -> BOOL;
+    pub fn Process32NextW(snap: HANDLE, entry: *mut PROCESSENTRY32W) -> BOOL;
+}
+
+pub const TH32CS_SNAPPROCESS: u32 = 0x2;
+pub const INVALID_HANDLE_VALUE: HANDLE = -1isize as HANDLE;
+
+#[repr(C)]
+pub struct PROCESSENTRY32W {
+    pub dwSize: u32,
+    pub cntUsage: u32,
+    pub th32ProcessID: u32,
+    pub th32DefaultHeapID: usize,
+    pub th32ModuleID: u32,
+    pub cntThreads: u32,
+    pub th32ParentProcessID: u32,
+    pub pcPriClassBase: i32,
+    pub dwFlags: u32,
+    pub szExeFile: [u16; 260],
 }
 
 #[link(name = "user32")]

@@ -24,13 +24,99 @@ fn set_source_path(p: PathBuf) {
 /// Best-effort name of the app the link came from (e.g. "Kiro", "Slack").
 #[cfg(windows)]
 pub fn source_app() -> Option<String> {
-    use crate::win32::CloseHandle;
-    use crate::win32::{
-        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-    };
+    // An app that opens a link starts us itself (ShellExecute): our
+    // parent, past shells, is the most exact signal, whichever window is
+    // in front. When the shell or a system broker started us, the window
+    // that had the focus is the best guess.
+    match win_parent_app() {
+        Some(path) => Some(win_app_from(path)),
+        None => win_foreground_app().map(win_app_from),
+    }
+}
+
+/// The app's name from its program file, which also gives the picker
+/// its icon.
+#[cfg(windows)]
+fn win_app_from(path: PathBuf) -> String {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    set_source_path(path);
+    stem
+}
+
+/// Programs between an app and us that did not decide anything.
+#[cfg(windows)]
+const WIN_PASS: &[&str] = &["cmd", "powershell", "pwsh", "conhost", "rundll32", "waypoint"];
+/// The shell and system brokers: whoever asked them is unknown here.
+#[cfg(windows)]
+const WIN_SHELL: &[&str] = &[
+    "explorer", "svchost", "sihost", "runtimebroker", "dllhost", "openwith", "applicationframehost",
+    "browser_broker", "launchwinapp", "services", "wininit", "winlogon", "taskhostw", "userinit",
+];
+
+#[cfg(windows)]
+fn win_parent_app() -> Option<PathBuf> {
+    let parents = win_parents();
+    let mut pid = std::process::id();
+    for _ in 0..8 {
+        pid = *parents.get(&pid)?;
+        if pid == 0 {
+            return None;
+        }
+        let path = win_image(pid)?;
+        let name = path.file_stem()?.to_string_lossy().to_lowercase();
+        if WIN_SHELL.contains(&name.as_str()) {
+            return None;
+        }
+        if !WIN_PASS.contains(&name.as_str()) {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Every process's parent id.
+#[cfg(windows)]
+fn win_parents() -> std::collections::HashMap<u32, u32> {
+    use crate::win32::*;
+    let mut out = std::collections::HashMap::new();
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+            return out;
+        }
+        let mut e: PROCESSENTRY32W = std::mem::zeroed();
+        e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut ok = Process32FirstW(snap, &mut e);
+        while ok != 0 {
+            out.insert(e.th32ProcessID, e.th32ParentProcessID);
+            ok = Process32NextW(snap, &mut e);
+        }
+        CloseHandle(snap);
+    }
+    out
+}
+
+/// A process's program file.
+#[cfg(windows)]
+fn win_image(pid: u32) -> Option<PathBuf> {
+    use crate::win32::{CloseHandle, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len);
+        CloseHandle(h);
+        (ok != 0).then(|| PathBuf::from(String::from_utf16_lossy(&buf[..len as usize])))
+    }
+}
+
+/// The program of the window that has the focus.
+#[cfg(windows)]
+fn win_foreground_app() -> Option<PathBuf> {
     use crate::win32::{GetForegroundWindow, GetWindowThreadProcessId};
-    // The window that had focus when the link was clicked is the most
-    // reliable signal: apps often open links via a broker process.
     unsafe {
         let hwnd = GetForegroundWindow();
         if hwnd.is_null() {
@@ -41,21 +127,7 @@ pub fn source_app() -> Option<String> {
         if pid == 0 || pid == std::process::id() {
             return None;
         }
-        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if h.is_null() {
-            return None;
-        }
-        let mut buf = [0u16; 1024];
-        let mut len = buf.len() as u32;
-        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len);
-        CloseHandle(h);
-        if ok == 0 {
-            return None;
-        }
-        let path = PathBuf::from(String::from_utf16_lossy(&buf[..len as usize]));
-        let stem = path.file_stem()?.to_string_lossy().to_string();
-        set_source_path(path);
-        Some(stem)
+        win_image(pid)
     }
 }
 

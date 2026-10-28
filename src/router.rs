@@ -1,4 +1,4 @@
-//! Decides where a link goes: rules first, then login-flow follow, then the default.
+//! Decides where a link goes: rules first, then a rule routing all links for a while, then the default.
 
 use crate::config::{Config, Rule, RuleKind, State};
 /// Scheme of a URL-looking string, lowercased (`https`, `file`, ...).
@@ -245,30 +245,6 @@ pub fn is_browser(app: &str) -> bool {
     BROWSERS.contains(&app_name(app).as_str())
 }
 
-pub fn is_loopback(host: &str) -> bool {
-    host == "localhost" || host.ends_with(".localhost") || host.starts_with("127.") || host == "::1"
-}
-
-/// Login hosts: `*.example.com` covers the apex too; a `/` adds a path glob.
-pub fn is_login_url(cfg: &Config, url: &str, host: &str) -> bool {
-    if is_loopback(host) {
-        return true;
-    }
-    let rest = without_scheme(url);
-    cfg.login_hosts.iter().any(|p| {
-        let p = p.trim();
-        if p.is_empty() {
-            false
-        } else if p.contains('/') {
-            glob(p, rest)
-        } else if let Some(base) = p.strip_prefix("*.") {
-            (!base.contains('*') && domain_matches(base, host)) || glob(p, host)
-        } else {
-            glob(p, host)
-        }
-    })
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct Decision {
     /// The URL to open (after unwrapping).
@@ -276,47 +252,33 @@ pub struct Decision {
     /// `None` means: ask with the picker.
     pub target: Option<String>,
     pub reason: String,
-    /// The sign-in follow opening it starts or extends: seconds, and the
-    /// rule's [`Rule::key`].
+    /// The routing of all links opening it starts or extends: seconds,
+    /// and the rule's [`Rule::key`].
     pub follow: u64,
     pub rule: Option<String>,
 }
 
-/// The rule whose sign-in follow is running at `now` for a link from
-/// `source`, if this link is a step of it: any link while it is being
-/// recorded or once it knows where it ends, else a sign-in site.
-fn following<'a>(cfg: &'a Config, state: &State, url: &str, host: &str, source: Option<&str>, now: u64) -> Option<&'a Rule> {
+/// The rule routing all links at `now`, if a link from `source` is one
+/// of them: the same app as the link that started it, a browser (the
+/// user clicking through the previous link there) or an unknown app.
+fn following<'a>(cfg: &'a Config, state: &State, source: Option<&str>, now: u64) -> Option<&'a Rule> {
     let last = state.last.as_ref()?;
     if last.follow_left(now) == 0 {
         return None;
     }
-    // Only the app that started the flow, when we know it. A browser in
-    // front tells us nothing: the user just clicked through the previous
-    // hop there (Kiro's AWS step starts while Edge has the focus).
     let source = source.filter(|s| !is_browser(s));
     if let (Some(a), Some(b)) = (source, last.source.as_deref())
         && app_name(a) != app_name(b)
     {
         return None;
     }
-    // The rule is still there and on (turning it off stops the follow).
-    let rule = cfg.rules.iter().find(|r| r.enabled && r.follow > 0 && r.target == last.target && last.rule.as_deref() == Some(&r.key()))?;
-    let any = recording(state, rule) || !rule.ends.trim().is_empty();
-    (any || is_login_url(cfg, url, host)).then_some(rule)
+    // The rule is still there and routing (turning it off stops it).
+    cfg.rules.iter().find(|r| r.enabled && r.route_all && r.target == last.target && last.rule.as_deref() == Some(&r.key()))
 }
 
-fn recording(state: &State, rule: &Rule) -> bool {
-    state.recording.as_ref().is_some_and(|r| r.rule == rule.key())
-}
-
-/// The follow opening `host` by `rule` leaves running (seconds): none
-/// once the link where the sign-in ends is open.
-fn follow_after(state: &State, rule: &Rule, host: &str) -> u64 {
-    let ends = rule.ends.trim();
-    if !recording(state, rule) && !ends.is_empty() && domain_matches(ends, host) {
-        return 0;
-    }
-    rule.follow * 60
+/// What opening a link by `rule` starts: seconds of routing all links.
+fn routing(rule: &Rule) -> (u64, Option<String>) {
+    if rule.route_all { (rule.minutes * 60, Some(rule.key())) } else { (0, None) }
 }
 
 pub fn decide(
@@ -341,15 +303,15 @@ pub fn decide(
     for (i, rule) in ordered {
         if rule.enabled && exists(&rule.target) && rule_matches(rule, &url, &host, source) {
             let reason = format!("Rule {}: {} \u{201c}{}\u{201d}", i + 1, rule.kind.label(), rule.pattern);
-            let follow = follow_after(state, rule, &host);
-            return Decision { url, target: Some(rule.target.clone()), reason, follow, rule: Some(rule.key()) };
+            let (follow, rule_key) = routing(rule);
+            return Decision { url, target: Some(rule.target.clone()), reason, follow, rule: rule_key };
         }
     }
 
-    if let Some(rule) = following(cfg, state, &url, &host, source, now).filter(|r| exists(&r.target)) {
-        let reason = format!("Sign-in after {} \u{201c}{}\u{201d}", rule.kind.label(), rule.pattern);
-        let follow = follow_after(state, rule, &host);
-        return Decision { url, target: Some(rule.target.clone()), reason, follow, rule: Some(rule.key()) };
+    if let Some(rule) = following(cfg, state, source, now).filter(|r| exists(&r.target)) {
+        let reason = format!("Right after {} \u{201c}{}\u{201d}", rule.kind.label(), rule.pattern);
+        let (follow, rule_key) = routing(rule);
+        return Decision { url, target: Some(rule.target.clone()), reason, follow, rule: rule_key };
     }
 
     if let Some(t) = cfg.default_target.as_deref().filter(|t| exists(t)) {
@@ -368,7 +330,7 @@ mod tests {
     use crate::config::LastOpen;
 
     fn rule(kind: RuleKind, pattern: &str, target: &str) -> Rule {
-        Rule { kind, pattern: pattern.into(), target: target.into(), enabled: true, follow: 0, ends: String::new() }
+        Rule { kind, pattern: pattern.into(), target: target.into(), enabled: true, route_all: false, minutes: 2 }
     }
 
     #[test]
@@ -414,71 +376,42 @@ mod tests {
     }
 
     #[test]
-    fn sign_ins_follow_a_rule() {
+    fn a_rule_routes_all_links_for_a_while() {
         let mut cfg = Config::default();
         let mut kiro = rule(RuleKind::Source, "kiro", "chrome:Profile 1");
-        kiro.follow = 5;
-        cfg.rules = vec![kiro.clone()];
+        kiro.route_all = true;
+        cfg.rules = vec![kiro];
         let known = vec!["chrome:Default".to_string(), "chrome:Profile 1".to_string()];
 
-        // The rule opens Kiro's first link and starts a 5 minute follow.
+        // The rule opens Kiro's first link and starts 2 minutes of routing.
         let d = decide(&cfg, &known, &State::default(), "https://app.kiro.dev/signin?state=x", Some("Kiro"), 1000);
-        assert_eq!((d.target.as_deref(), d.follow), (Some("chrome:Profile 1"), 300));
+        assert_eq!((d.target.as_deref(), d.follow), (Some("chrome:Profile 1"), 120));
         let mut st = State::default();
         st.last = Some(LastOpen { target: d.target.unwrap(), source: Some("Kiro".into()), at: 1000, follow: d.follow, rule: d.rule });
 
-        let d = decide(&cfg, &known, &st, "http://127.0.0.1:53111/oauth/callback?code=x", Some("Kiro"), 1100);
-        assert_eq!((d.target.as_deref(), d.follow), (Some("chrome:Profile 1"), 300));
-        let d = decide(&cfg, &known, &st, "https://d-123.awsapps.com/start", None, 1100);
-        assert_eq!(d.target.as_deref(), Some("chrome:Profile 1"));
-        // Kiro's AWS step opens while the browser has the focus.
-        for b in ["msedge", "Microsoft Edge"] {
-            let d = decide(&cfg, &known, &st, "https://oidc.us-east-2.amazonaws.com/authorize?x=1", Some(b), 1100);
-            assert_eq!(d.target.as_deref(), Some("chrome:Profile 1"));
+        // Any link: an unknown app, or a browser in front (Kiro's AWS step).
+        for (url, from) in [
+            ("https://mfa.example.com/x", None),
+            ("https://oidc.us-east-2.amazonaws.com/authorize?x=1", Some("msedge")),
+            ("https://login.microsoftonline.com/x", Some("Microsoft Edge")),
+        ] {
+            let d = decide(&cfg, &known, &st, url, from, 1100);
+            assert_eq!((d.target.as_deref(), d.follow), (Some("chrome:Profile 1"), 120), "{url}");
         }
-        // Another app, too late, or not a login page: ask.
-        assert!(decide(&cfg, &known, &st, "http://localhost:1/cb", Some("Slack"), 1100).target.is_none());
-        assert!(decide(&cfg, &known, &st, "http://localhost:1/cb", None, 1000 + 301).target.is_none());
-        assert!(decide(&cfg, &known, &st, "https://news.ycombinator.com", None, 1100).target.is_none());
-        // The rule turned off, or its follow off: no follow either.
+        // Another app, or too late: ask.
+        assert!(decide(&cfg, &known, &st, "https://x.com", Some("Slack"), 1100).target.is_none());
+        assert!(decide(&cfg, &known, &st, "https://x.com", None, 1000 + 121).target.is_none());
+        // The rule turned off, or not routing all links: neither.
         let mut off = cfg.clone();
         off.rules[0].enabled = false;
-        assert!(decide(&off, &known, &st, "http://localhost:1/cb", None, 1100).target.is_none());
+        assert!(decide(&off, &known, &st, "https://x.com", None, 1100).target.is_none());
         off.rules[0].enabled = true;
-        off.rules[0].follow = 0;
-        assert!(decide(&off, &known, &st, "http://localhost:1/cb", None, 1100).target.is_none());
-        // A profile picked by hand starts no follow.
+        off.rules[0].route_all = false;
+        assert!(decide(&off, &known, &st, "https://x.com", None, 1100).target.is_none());
+        assert_eq!(decide(&off, &known, &State::default(), "https://a.kiro.dev", Some("Kiro"), 1000).follow, 0);
+        // A profile picked by hand routes nothing more.
         st.last = Some(LastOpen { target: "chrome:Profile 1".into(), source: Some("Kiro".into()), at: 1000, ..Default::default() });
-        assert!(decide(&cfg, &known, &st, "http://localhost:1/cb", Some("msedge"), 1100).target.is_none());
-    }
-
-    #[test]
-    fn a_recorded_sign_in_follows_any_host_until_its_end() {
-        let mut cfg = Config::default();
-        let mut kiro = rule(RuleKind::Source, "kiro", "p");
-        kiro.follow = 5;
-        cfg.rules = vec![kiro];
-        let known = vec!["p".to_string(), "q".to_string()];
-        let key = cfg.rules[0].key();
-        let mut st = State::default();
-        st.last = Some(LastOpen { target: "p".into(), source: Some("Kiro".into()), at: 1000, follow: 300, rule: Some(key.clone()) });
-        let mfa = "https://mfa.example.com/x";
-
-        // Not recorded yet: only sign-in sites follow.
-        assert!(decide(&cfg, &known, &st, mfa, Some("msedge"), 1010).target.is_none());
-        // While recording: any link, and the follow keeps going.
-        st.recording = Some(crate::config::Recording { rule: key.clone(), hosts: vec![] });
-        let d = decide(&cfg, &known, &st, mfa, Some("msedge"), 1010);
-        assert_eq!((d.target.as_deref(), d.follow), (Some("p"), 300));
-        // Recorded: any link until the end, which stops it.
-        st.recording = None;
-        cfg.rules[0].ends = "oidc.us-east-2.amazonaws.com".into();
-        let d = decide(&cfg, &known, &st, mfa, None, 1010);
-        assert_eq!((d.target.as_deref(), d.follow), (Some("p"), 300));
-        let d = decide(&cfg, &known, &st, "https://oidc.us-east-2.amazonaws.com/authorize?a=1", Some("msedge"), 1010);
-        assert_eq!((d.target.as_deref(), d.follow), (Some("p"), 0));
-        // Another app's link still asks.
-        assert!(decide(&cfg, &known, &st, mfa, Some("Slack"), 1010).target.is_none());
+        assert!(decide(&cfg, &known, &st, "https://x.com", Some("msedge"), 1100).target.is_none());
     }
 
     #[test]

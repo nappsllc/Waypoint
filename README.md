@@ -64,9 +64,9 @@ Measured on release builds.
   keyboard, and resize the window.
 - **Add a rule on the spot.** *Add rule…* in the picker builds one from
   the link you're opening.
-- **Sign-ins stay together.** A rule can keep the app's whole login
-  (Kiro: kiro.dev → AWS → Microsoft) in its profile. Record it once and
-  Waypoint knows where it ends.
+- **Sign-ins stay together.** A rule can route every link its app opens
+  for the next minute or two to the same profile, so a login that hops
+  (Kiro: kiro.dev → AWS → Microsoft) stays in one place.
 - **Clean links.** Outlook Safe Links and Google, Facebook, YouTube and
   Slack redirects are unwrapped first.
 - **Nice to look at.** Light and dark follow your system, with the Inter
@@ -163,11 +163,12 @@ Rules are checked in this order:
 
 1. The link is unwrapped (Safe Links and the like).
 2. **URL rules**, top to bottom. The first match wins.
-3. **App rules**: the app the link was clicked in. On Windows that's the
-   foreground window, on macOS the sender of the Apple Event, and on
-   Linux the parent process.
-4. **Sign-in follow**: right after a rule with *Keep its sign-ins here*
-   opens a link, the same app's next sign-in links go to that profile too.
+3. **App rules**: the app the link came from. On Windows and Linux that's
+   the program that started Waypoint (on Windows, the window in front
+   when it was the shell), on macOS the sender of the Apple Event.
+4. **Route all links**: right after a rule with *Then route all links
+   here* opens a link, every link the same app opens for the next
+   minutes goes to that profile too.
 5. The profile set for *when no rule matches*, if any.
 6. Otherwise, the picker.
 
@@ -180,25 +181,18 @@ values and signatures stay intact. It accepts only `http`, `https` and
 ### Logins that hop between apps
 
 Kiro signs in through more than one link: it opens kiro.dev, then AWS's
-sign-in page (which goes on to Microsoft inside the browser). Waypoint
-keeps the whole chain in one profile:
+sign-in page (which goes on to Microsoft inside the browser). To keep the
+whole chain in one profile:
 
 1. Make an *App is* rule for the app (for example `kiro`) that opens the
-   profile you sign in with. App rules come with *Keep its sign-ins here*
-   set to 5 minutes.
-2. Press *Record* on the rule (Settings → the profile), sign in from the
-   app, and press *End*. The row lists each link as it comes in; the last
-   one is where this sign-in ends.
-3. From then on, after the rule opens the app's first link, the links that
-   app (or the browser you're signing in with) hands over next go to the
-   same profile, and the follow stops the moment the end link opens, or
-   when the time is up.
+   profile you sign in with.
+2. Turn on *Then route all links here for* on that rule and pick 1, 2 or
+   5 minutes.
 
-Without a recording, only *Login sites* (Microsoft, Okta, AWS, Google and
-so on) and `localhost` links follow, for the rule's minutes. While a follow
-runs, its rule shows the time left and a *Stop* button. A profile you pick
-by hand in the picker starts no follow; the picker just opens with that
-profile selected next time.
+After the rule opens the app's first link, every link that app opens in
+the next minutes goes to the same profile, whatever the site. Links from
+other apps still go through their own rules or the picker. While it runs,
+the rule shows the time left and a *Stop* button.
 
 You don't need a proxy, and nothing is intercepted. It's just routing.
 
@@ -302,7 +296,7 @@ Everything is in one file, saved as you change it:
     { "kind": "domain", "pattern": "atlassian.net", "target": "chrome:Profile 1", "enabled": true },
     { "kind": "startsWith", "pattern": "github.com/acme", "target": "chrome:Profile 2", "enabled": true },
     { "kind": "source", "pattern": "kiro", "target": "chrome:Profile 1", "enabled": true,
-      "follow": 5, "endsAt": "oidc.us-east-2.amazonaws.com" }
+      "routeAll": true, "routeMinutes": 2 }
   ],
   "unwrapLinks": true,
   "pickerSize": "medium",
@@ -321,8 +315,8 @@ Rule kinds:
 - `regex`: case-insensitive.
 - `source`: the app's name, `*` allowed.
 
-Each rule can also have `follow` (minutes its sign-ins follow it; 0 is
-off) and `endsAt` (the host whose link ends a follow, set by *Record*).
+Each rule can also have `routeAll` (after it opens a link, route every
+link from the same app to its profile too) for `routeMinutes`.
 
 ## Privacy
 
