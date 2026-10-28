@@ -66,7 +66,7 @@ pub fn png(path: &Path) -> Option<Img> {
 pub fn browser(t: &Target, px: u32) -> Option<Img> {
     #[cfg(windows)]
     {
-        win::exe_icon(&t.launch.exe, px)
+        win::exe_icon(&crate::browsers::icon_exe(&t.launch.exe), px)
     }
     #[cfg(target_os = "macos")]
     {
@@ -305,6 +305,10 @@ mod linux {
             "chromium" => &["chromium", "chromium-browser"],
             "opera" => &["opera"],
             "firefox" => &["firefox"],
+            "firefoxdev" => &["firefox-developer-edition"],
+            "nightly" => &["firefox-nightly"],
+            "floorp" => &["floorp", "one.ablaze.floorp"],
+            "waterfox" => &["waterfox"],
             "zen" => &["zen-browser", "zen"],
             "librewolf" => &["librewolf"],
             "chrome-flatpak" => &["com.google.Chrome"],

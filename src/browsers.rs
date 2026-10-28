@@ -54,7 +54,7 @@ struct Spec {
 pub fn detect(cfg: &Config) -> Vec<Target> {
     let mut out: Vec<Target> = Vec::new();
     for spec in specs() {
-        let Some(exe) = spec.exes.iter().find(|p| p.exists()) else { continue };
+        let Some(exe) = spec.exes.iter().find(|p| present(p)) else { continue };
         let (exe, bundle) = split_bundle(exe);
         let launch = |args: Vec<String>| Launch { exe: exe.clone(), args, app_bundle: bundle.clone() };
         let before = out.len();
@@ -117,6 +117,11 @@ pub fn detect(cfg: &Config) -> Vec<Target> {
         t.hidden = cfg.hidden.contains(&t.id);
     }
     out
+}
+
+/// Microsoft Store app aliases are reparse points that `exists` can't follow.
+fn present(p: &Path) -> bool {
+    p.exists() || cfg!(windows) && p.symlink_metadata().is_ok()
 }
 
 fn custom_target(c: &CustomBrowser) -> Target {
@@ -269,7 +274,7 @@ fn specs() -> Vec<Spec> {
     let installed = |rel: &str| bases.iter().map(|b| b.join(rel)).collect::<Vec<_>>();
     let s = |id, name, kind, rel: &str, data: Vec<PathBuf>| Spec { id, name, kind, exes: installed(rel), data };
     use Kind::*;
-    vec![
+    let mut list = vec![
         s("chrome", "Chrome", Chromium, r"Google\Chrome\Application\chrome.exe", vec![local.join(r"Google\Chrome\User Data")]),
         s("edge", "Edge", Chromium, r"Microsoft\Edge\Application\msedge.exe", vec![local.join(r"Microsoft\Edge\User Data")]),
         s("brave", "Brave", Chromium, r"BraveSoftware\Brave-Browser\Application\brave.exe", vec![local.join(r"BraveSoftware\Brave-Browser\User Data")]),
@@ -279,11 +284,60 @@ fn specs() -> Vec<Spec> {
         s("operagx", "Opera GX", Plain, r"Programs\Opera GX\opera.exe", vec![]),
         s("firefox", "Firefox", Firefox, r"Mozilla Firefox\firefox.exe", vec![roaming.join(r"Mozilla\Firefox")]),
         s("firefoxdev", "Firefox Developer", Firefox, r"Firefox Developer Edition\firefox.exe", vec![roaming.join(r"Mozilla\Firefox")]),
+        s("nightly", "Firefox Nightly", Firefox, r"Firefox Nightly\firefox.exe", vec![roaming.join(r"Mozilla\Firefox")]),
         s("zen", "Zen", Firefox, r"Zen Browser\zen.exe", vec![roaming.join("zen")]),
         s("librewolf", "LibreWolf", Firefox, r"LibreWolf\librewolf.exe", vec![roaming.join("librewolf")]),
         s("floorp", "Floorp", Firefox, r"Ablaze Floorp\floorp.exe", vec![roaming.join("Floorp")]),
         s("waterfox", "Waterfox", Firefox, r"Waterfox\waterfox.exe", vec![roaming.join("Waterfox")]),
-    ]
+    ];
+    if let Some(ff) = list.iter_mut().find(|s| s.id == "firefox") {
+        // Installed somewhere else: its App Paths entry says where.
+        ff.exes.extend(app_path("firefox.exe").filter(|p| !in_store(p)));
+        // The Microsoft Store build runs through its app alias, inside its
+        // package, which keeps the profiles under LocalCache.
+        ff.exes.push(local.join(r"Microsoft\WindowsApps\firefox.exe"));
+        ff.data.extend(packages(&local, "Mozilla.Firefox_", r"LocalCache\Roaming\Mozilla\Firefox"));
+    }
+    list
+}
+
+/// Where Windows says `name` is installed (`App Paths`).
+#[cfg(windows)]
+fn app_path(name: &str) -> Option<PathBuf> {
+    use crate::win32::reg::*;
+    let key = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{name}");
+    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|hive| {
+        let path: String = RegKey::predef(hive).open_subkey(&key).ok()?.get_value("").ok()?;
+        let path = path.trim().trim_matches('"');
+        (!path.is_empty()).then(|| PathBuf::from(path))
+    })
+}
+
+#[cfg(windows)]
+fn in_store(p: &Path) -> bool {
+    p.components().any(|c| c.as_os_str().eq_ignore_ascii_case("WindowsApps"))
+}
+
+/// `rel` inside each Store package whose folder starts with `prefix`.
+#[cfg(windows)]
+fn packages(local: &Path, prefix: &str, rel: &str) -> Vec<PathBuf> {
+    let Ok(dir) = std::fs::read_dir(local.join("Packages")) else { return vec![] };
+    dir.flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(prefix))
+        .map(|e| e.path().join(rel))
+        .collect()
+}
+
+/// The file to take a browser's icon from: a Store alias has none of its
+/// own, so this is the exe inside the package.
+#[cfg(windows)]
+pub fn icon_exe(exe: &Path) -> PathBuf {
+    if in_store(exe)
+        && let Some(real) = exe.file_name().and_then(|n| app_path(&n.to_string_lossy()))
+    {
+        return real;
+    }
+    exe.to_path_buf()
 }
 
 /// Picks up any other browser registered with Windows (Arc, Thorium, ...).
@@ -371,9 +425,11 @@ fn specs() -> Vec<Spec> {
         s("orion", "Orion", Plain, &["Orion.app"], vec![]),
         s("firefox", "Firefox", Firefox, &["Firefox.app"], vec![support.join("Firefox")]),
         s("firefoxdev", "Firefox Developer", Firefox, &["Firefox Developer Edition.app"], vec![support.join("Firefox")]),
+        s("nightly", "Firefox Nightly", Firefox, &["Firefox Nightly.app"], vec![support.join("Firefox")]),
         s("zen", "Zen", Firefox, &["Zen.app", "Zen Browser.app"], vec![support.join("zen")]),
         s("librewolf", "LibreWolf", Firefox, &["LibreWolf.app"], vec![support.join("librewolf")]),
         s("floorp", "Floorp", Firefox, &["Floorp.app"], vec![support.join("Floorp")]),
+        s("waterfox", "Waterfox", Firefox, &["Waterfox.app"], vec![support.join("Waterfox")]),
     ]
 }
 
@@ -407,10 +463,14 @@ fn specs() -> Vec<Spec> {
         s("chromium", "Chromium", Chromium, bins(&["chromium", "chromium-browser"]),
           vec![cfg.join("chromium"), h.join("snap/chromium/common/chromium")]),
         s("opera", "Opera", Plain, bins(&["opera"]), vec![]),
-        s("firefox", "Firefox", Firefox, bins(&["firefox"]),
+        s("firefox", "Firefox", Firefox, bins(&["firefox", "firefox-esr"]),
           vec![h.join(".mozilla/firefox"), h.join("snap/firefox/common/.mozilla/firefox")]),
+        s("firefoxdev", "Firefox Developer", Firefox, bins(&["firefox-developer-edition"]), vec![h.join(".mozilla/firefox")]),
+        s("nightly", "Firefox Nightly", Firefox, bins(&["firefox-nightly"]), vec![h.join(".mozilla/firefox")]),
         s("zen", "Zen", Firefox, bins(&["zen-browser", "zen"]), vec![h.join(".zen")]),
         s("librewolf", "LibreWolf", Firefox, bins(&["librewolf"]), vec![h.join(".librewolf")]),
+        s("floorp", "Floorp", Firefox, bins(&["floorp"]), vec![h.join(".floorp")]),
+        s("waterfox", "Waterfox", Firefox, bins(&["waterfox"]), vec![h.join(".waterfox")]),
         s("chrome-flatpak", "Chrome (Flatpak)", Chromium, flatpak("com.google.Chrome"),
           vec![var("com.google.Chrome", "config/google-chrome")]),
         s("edge-flatpak", "Edge (Flatpak)", Chromium, flatpak("com.microsoft.Edge"),
@@ -437,6 +497,19 @@ mod tests {
         assert_eq!(split_args(r#"--new-window "{url}" -x"#), vec!["--new-window", "{url}", "-x"]);
         assert_eq!(split_args(r#"--a="b c""#), vec!["--a=b c"]);
         assert!(split_args("  ").is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn finds_store_firefox() {
+        let local = std::env::temp_dir().join(format!("bp-store-{}", std::process::id()));
+        std::fs::create_dir_all(local.join(r"Packages\Mozilla.Firefox_n80bbvh6b1yt2")).unwrap();
+        std::fs::create_dir_all(local.join(r"Packages\Mozilla.FirefoxNightly_x")).unwrap();
+        let found = packages(&local, "Mozilla.Firefox_", r"LocalCache\Roaming\Mozilla\Firefox");
+        assert_eq!(found, vec![local.join(r"Packages\Mozilla.Firefox_n80bbvh6b1yt2\LocalCache\Roaming\Mozilla\Firefox")]);
+        assert!(in_store(Path::new(r"C:\Users\a\AppData\Local\Microsoft\WindowsApps\firefox.exe")));
+        assert!(!in_store(Path::new(r"C:\Program Files\Mozilla Firefox\firefox.exe")));
+        let _ = std::fs::remove_dir_all(&local);
     }
 
     #[test]
