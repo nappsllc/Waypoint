@@ -2,6 +2,29 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>CFBundleName</key>
+  <string>BrowserProfiler</string>
+  <key>CFBundleDisplayName</key>
+  <string>BrowserProfiler</string>
+  <key>CFBundleIdentifier</key>
+  <string>dev.browserprofiler.app</string>
+  <key>CFBundleExecutable</key>
+  <string>browserprofiler</string>
+  <key>CFBundleIconFile</key>
+  <string>icon</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleVersion</key>
+  <string>0.1.0</string>
+  <key>CFBundleShortVersionString</key>
+  <string>0.1.0</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>11.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <!-- No Dock icon for the link handler; its windows still come to the front. -->
+  <key>LSUIElement</key>
+  <true/>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>
@@ -11,6 +34,7 @@
       <array>
         <string>http</string>
         <string>https</string>
+        <string>browserprofiler</string>
       </array>
     </dict>
   </array>

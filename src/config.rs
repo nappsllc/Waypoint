@@ -1,11 +1,10 @@
 //! Settings (config.json) and small runtime state (state.json).
 
-use serde::{Deserialize, Serialize};
+use crate::json::{self, Value};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RuleKind {
     /// Host equals the pattern or is a subdomain of it.
     Domain,
@@ -19,28 +18,23 @@ pub enum RuleKind {
     Source,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug)]
 pub struct Rule {
     pub kind: RuleKind,
     pub pattern: String,
     pub target: String,
-    #[serde(default = "yes")]
     pub enabled: bool,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug)]
 pub struct CustomBrowser {
     pub name: String,
     pub path: String,
     /// Arguments; `{url}` is replaced with the link, otherwise the link is appended.
-    #[serde(default)]
     pub args: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Clone, Debug)]
 pub struct Config {
     /// Target used when no rule matches. `None` shows the picker.
     pub default_target: Option<String>,
@@ -54,11 +48,12 @@ pub struct Config {
     pub login_hosts: Vec<String>,
     /// Unwrap Outlook Safe Links, Google/Facebook/YouTube redirects.
     pub unwrap_links: bool,
+    /// "system", "dark" or "light".
+    pub theme: String,
+    /// Accent colour `#rrggbb`; empty for the theme's own.
+    pub accent: String,
 }
 
-fn yes() -> bool {
-    true
-}
 
 impl Default for Config {
     fn default() -> Self {
@@ -89,27 +84,26 @@ impl Default for Config {
             .map(|s| s.to_string())
             .collect(),
             unwrap_links: true,
+            theme: "system".into(),
+            accent: String::new(),
         }
     }
 }
 
 pub fn dir() -> PathBuf {
-    dirs::config_dir()
+    crate::dirs::config_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("BrowserProfiler")
 }
 
-fn read<T: for<'a> Deserialize<'a> + Default>(name: &str) -> T {
-    std::fs::read_to_string(dir().join(name))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+fn read(name: &str) -> Option<Value> {
+    json::parse(&std::fs::read_to_string(dir().join(name)).ok()?)
 }
 
-fn write<T: Serialize>(name: &str, value: &T) -> Result<(), String> {
+fn write(name: &str, value: Value) -> Result<(), String> {
     let d = dir();
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
-    let json = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
+    let json = value.pretty();
     // Write then rename so a crash never leaves a half-written file.
     let tmp = d.join(format!("{name}.tmp"));
     std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
@@ -117,23 +111,21 @@ fn write<T: Serialize>(name: &str, value: &T) -> Result<(), String> {
 }
 
 pub fn load() -> Config {
-    read("config.json")
+    read("config.json").map(|v| Config::from_json(&v)).unwrap_or_default()
 }
 
 pub fn save(cfg: &Config) -> Result<(), String> {
-    write("config.json", cfg)
+    write("config.json", cfg.to_json())
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Clone, Debug, Default)]
 pub struct State {
     pub last: Option<LastOpen>,
     /// Linux: the default browser before we took over, restored on unregister.
     pub previous_default: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug)]
 pub struct LastOpen {
     pub target: String,
     pub source: Option<String>,
@@ -148,11 +140,11 @@ pub fn now() -> u64 {
 }
 
 pub fn load_state() -> State {
-    read("state.json")
+    read("state.json").map(|v| State::from_json(&v)).unwrap_or_default()
 }
 
 pub fn save_state(state: &State) -> Result<(), String> {
-    write("state.json", state)
+    write("state.json", state.to_json())
 }
 
 /// Record the target a link was just opened in.
@@ -164,4 +156,144 @@ pub fn remember_last(target: &str, source: Option<&str>) {
         at: now(),
     });
     let _ = save_state(&st);
+}
+
+// --- JSON (camelCase keys; missing or mistyped keys keep their defaults) ----
+
+fn obj(members: Vec<(&str, Value)>) -> Value {
+    Value::Obj(members.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+}
+
+fn strings(v: &[String]) -> Value {
+    Value::Arr(v.iter().map(|s| Value::from(s.as_str())).collect())
+}
+
+fn str_of(v: &Value, k: &str) -> Option<String> {
+    v.get(k)?.as_str().map(str::to_string)
+}
+
+fn list_of<T>(v: &Value, k: &str, f: impl Fn(&Value) -> Option<T>) -> Option<Vec<T>> {
+    Some(v.get(k)?.as_array()?.iter().filter_map(f).collect())
+}
+
+impl RuleKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            RuleKind::Domain => "domain",
+            RuleKind::Wildcard => "wildcard",
+            RuleKind::Regex => "regex",
+            RuleKind::Contains => "contains",
+            RuleKind::Source => "source",
+        }
+    }
+
+    fn parse(s: &str) -> Option<RuleKind> {
+        [RuleKind::Domain, RuleKind::Wildcard, RuleKind::Regex, RuleKind::Contains, RuleKind::Source].into_iter().find(|k| k.name() == s)
+    }
+}
+
+impl Rule {
+    fn to_json(&self) -> Value {
+        obj(vec![
+            ("kind", self.kind.name().into()),
+            ("pattern", self.pattern.as_str().into()),
+            ("target", self.target.as_str().into()),
+            ("enabled", self.enabled.into()),
+        ])
+    }
+
+    fn from_json(v: &Value) -> Option<Rule> {
+        Some(Rule {
+            kind: RuleKind::parse(v.get("kind")?.as_str()?)?,
+            pattern: str_of(v, "pattern")?,
+            target: str_of(v, "target")?,
+            enabled: v.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+        })
+    }
+}
+
+impl CustomBrowser {
+    fn to_json(&self) -> Value {
+        obj(vec![("name", self.name.as_str().into()), ("path", self.path.as_str().into()), ("args", self.args.as_str().into())])
+    }
+
+    fn from_json(v: &Value) -> Option<CustomBrowser> {
+        Some(CustomBrowser { name: str_of(v, "name")?, path: str_of(v, "path")?, args: str_of(v, "args").unwrap_or_default() })
+    }
+}
+
+impl Config {
+    pub fn to_json(&self) -> Value {
+        obj(vec![
+            ("defaultTarget", self.default_target.clone().into()),
+            ("rules", Value::Arr(self.rules.iter().map(Rule::to_json).collect())),
+            ("customBrowsers", Value::Arr(self.custom_browsers.iter().map(CustomBrowser::to_json).collect())),
+            ("hidden", strings(&self.hidden)),
+            ("followLogin", self.follow_login.into()),
+            ("followMinutes", self.follow_minutes.into()),
+            ("loginHosts", strings(&self.login_hosts)),
+            ("unwrapLinks", self.unwrap_links.into()),
+            ("theme", self.theme.as_str().into()),
+            ("accent", self.accent.as_str().into()),
+        ])
+    }
+
+    pub fn from_json(v: &Value) -> Config {
+        let d = Config::default();
+        let b = |k: &str, def: bool| v.get(k).and_then(Value::as_bool).unwrap_or(def);
+        let s = |v: &Value| v.as_str().map(str::to_string);
+        Config {
+            default_target: str_of(v, "defaultTarget"),
+            rules: list_of(v, "rules", Rule::from_json).unwrap_or(d.rules),
+            custom_browsers: list_of(v, "customBrowsers", CustomBrowser::from_json).unwrap_or(d.custom_browsers),
+            hidden: list_of(v, "hidden", s).unwrap_or(d.hidden),
+            follow_login: b("followLogin", d.follow_login),
+            follow_minutes: v.get("followMinutes").and_then(Value::as_i64).and_then(|n| u64::try_from(n).ok()).unwrap_or(d.follow_minutes),
+            login_hosts: list_of(v, "loginHosts", s).unwrap_or(d.login_hosts),
+            unwrap_links: b("unwrapLinks", d.unwrap_links),
+            theme: str_of(v, "theme").unwrap_or(d.theme),
+            accent: str_of(v, "accent").unwrap_or(d.accent),
+        }
+    }
+}
+
+impl State {
+    fn to_json(&self) -> Value {
+        let last = self.last.as_ref().map_or(Value::Null, |l| {
+            obj(vec![("target", l.target.as_str().into()), ("source", l.source.clone().into()), ("at", l.at.into())])
+        });
+        obj(vec![("last", last), ("previousDefault", self.previous_default.clone().into())])
+    }
+
+    fn from_json(v: &Value) -> State {
+        let last = v.get("last").and_then(|l| {
+            Some(LastOpen {
+                target: str_of(l, "target")?,
+                source: str_of(l, "source"),
+                at: u64::try_from(l.get("at")?.as_i64()?).ok()?,
+            })
+        });
+        State { last, previous_default: str_of(v, "previousDefault") }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_round_trips() {
+        let mut c = Config::default();
+        c.default_target = Some("chrome:Default".into());
+        c.rules.push(Rule { kind: RuleKind::Source, pattern: "outlook".into(), target: "x".into(), enabled: false });
+        c.custom_browsers.push(CustomBrowser { name: "N".into(), path: "/p".into(), args: "--a {url}".into() });
+        c.follow_minutes = 15;
+        let back = Config::from_json(&json::parse(&c.to_json().pretty()).unwrap());
+        assert_eq!(back.to_json(), c.to_json());
+        // Unknown and missing keys: defaults.
+        let d = Config::from_json(&json::parse(r#"{"theme":"dark","x":1}"#).unwrap());
+        assert_eq!(d.theme, "dark");
+        assert!(d.follow_login);
+        assert_eq!(d.login_hosts, Config::default().login_hosts);
+    }
 }

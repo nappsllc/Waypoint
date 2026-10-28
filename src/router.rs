@@ -10,9 +10,34 @@ fn scheme_of(s: &str) -> Option<String> {
     ok.then(|| scheme.to_ascii_lowercase())
 }
 
+/// Our own scheme, which a bookmarklet or extension uses to hand over
+/// the page or link it is on: `browserprofiler:<url>` (also
+/// `browserprofiler://<url>`, and the link percent-encoded).
+pub const OWN_SCHEME: &str = "browserprofiler";
+
+fn strip_own_scheme(raw: &str) -> Option<String> {
+    if scheme_of(raw).as_deref() != Some(OWN_SCHEME) {
+        return None;
+    }
+    let rest = &raw[OWN_SCHEME.len() + 1..];
+    // `browserprofiler://https://x` and `browserprofiler://https//x` (some
+    // apps drop the colon after the second scheme).
+    let rest = rest.strip_prefix("//").filter(|r| scheme_of(r).is_some() || r.starts_with("http")).unwrap_or(rest);
+    let rest = if rest.len() > 6 && rest[..6].eq_ignore_ascii_case("http%3") || rest.len() > 7 && rest[..7].eq_ignore_ascii_case("https%3") {
+        percent_decode(rest)
+    } else {
+        rest.to_string()
+    };
+    let fixed = ["https//", "http//"].iter().find_map(|p| rest.strip_prefix(p).map(|r| format!("{}://{r}", &p[..p.len() - 2])));
+    Some(fixed.unwrap_or(rest))
+}
+
 /// Turn a command-line argument into a URL we are willing to route.
 pub fn normalize_input(raw: &str) -> Option<String> {
     let raw = raw.trim();
+    if let Some(inner) = strip_own_scheme(raw) {
+        return normalize_input(&inner).filter(|u| !u.starts_with("file:"));
+    }
     match scheme_of(raw).as_deref() {
         // Pass the text through untouched: OAuth state and signatures must
         // reach the browser byte for byte.
@@ -160,13 +185,19 @@ fn domain_matches(pattern: &str, host: &str) -> bool {
     !p.is_empty() && (host == p || host.ends_with(&format!(".{p}")))
 }
 
-/// App names compare without an `.exe` / `.app` suffix.
-fn app_name(s: &str) -> String {
-    let s = s.trim().to_lowercase();
-    s.strip_suffix(".exe")
-        .or_else(|| s.strip_suffix(".app"))
-        .unwrap_or(&s)
-        .to_string()
+/// App names compare in lowercase, without a folder or an `.exe` /
+/// `.app` suffix.
+pub fn app_name(s: &str) -> String {
+    app_label(s).to_lowercase()
+}
+
+/// An app's name to show: the file name without `.exe` / `.app`.
+pub fn app_label(s: &str) -> String {
+    let s = s.trim().trim_end_matches(['/', '\\']);
+    let s = s.rsplit(['/', '\\']).next().unwrap_or(s);
+    let lower = s.to_lowercase();
+    let cut = if lower.ends_with(".exe") || lower.ends_with(".app") { s.len() - 4 } else { s.len() };
+    s[..cut].to_string()
 }
 
 pub fn rule_matches(rule: &Rule, url: &str, host: &str, source: Option<&str>) -> bool {
@@ -183,11 +214,7 @@ pub fn rule_matches(rule: &Rule, url: &str, host: &str, source: Option<&str>) ->
                 glob(pat, without_scheme(url))
             }
         }
-        RuleKind::Regex => regex_lite::RegexBuilder::new(pat)
-            .case_insensitive(true)
-            .build()
-            .map(|r| r.is_match(url))
-            .unwrap_or(false),
+        RuleKind::Regex => crate::regex::Regex::new(pat).is_ok_and(|r| r.is_match(url)),
         RuleKind::Contains => url.to_lowercase().contains(&pat.to_lowercase()),
         RuleKind::Source => source.is_some_and(|s| glob(&app_name(pat), &app_name(s))),
     }
@@ -217,8 +244,7 @@ pub fn is_login_url(cfg: &Config, url: &str, host: &str) -> bool {
     })
 }
 
-#[derive(serde::Serialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct Decision {
     /// The URL to open (after unwrapping).
     pub url: String,
@@ -253,8 +279,8 @@ pub fn decide(
         }
     }
 
-    if cfg.follow_login {
-        if let Some(last) = &state.last {
+    if cfg.follow_login
+        && let Some(last) = &state.last {
             let fresh = now.saturating_sub(last.at) <= cfg.follow_minutes * 60;
             // Only follow the app that started the flow, when we know it.
             let same_app = match (source, last.source.as_deref()) {
@@ -269,7 +295,6 @@ pub fn decide(
                 };
             }
         }
-    }
 
     if let Some(t) = cfg.default_target.as_deref().filter(|t| exists(t)) {
         return Decision { url, target: Some(t.to_string()), reason: "Default".into() };

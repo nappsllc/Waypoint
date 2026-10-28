@@ -1,12 +1,10 @@
 //! Finds installed browsers and their profiles.
 
 use crate::config::{Config, CustomBrowser};
-use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 /// One thing the user can open a link in: a browser, or a browser profile.
-#[derive(Serialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug)]
 pub struct Target {
     pub id: String,
     pub browser: String,
@@ -15,7 +13,6 @@ pub struct Target {
     /// CSS colour for the avatar.
     pub color: String,
     pub hidden: bool,
-    #[serde(skip)]
     pub launch: Launch,
 }
 
@@ -179,8 +176,8 @@ struct ChromiumProfile {
 
 fn chromium_profiles(data: &Path) -> Vec<ChromiumProfile> {
     let Ok(text) = std::fs::read_to_string(data.join("Local State")) else { return vec![] };
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else { return vec![] };
-    let Some(cache) = json.pointer("/profile/info_cache").and_then(|v| v.as_object()) else {
+    let Some(json) = crate::json::parse(&text) else { return vec![] };
+    let Some(cache) = json.path("profile/info_cache").and_then(|v| v.as_object()) else {
         return vec![];
     };
     let mut list: Vec<ChromiumProfile> = cache
@@ -224,11 +221,10 @@ fn firefox_profiles(data: &Path) -> Vec<String> {
         let line = line.trim();
         if line.starts_with('[') {
             in_profile = line.starts_with("[Profile");
-        } else if in_profile {
-            if let Some(name) = line.strip_prefix("Name=") {
+        } else if in_profile
+            && let Some(name) = line.strip_prefix("Name=") {
                 names.push(name.to_string());
             }
-        }
     }
     names
 }
@@ -241,8 +237,9 @@ fn hash_color(s: &str) -> String {
     PALETTE[(h as usize) % PALETTE.len()].into()
 }
 
+#[cfg(not(windows))]
 fn home() -> PathBuf {
-    dirs::home_dir().unwrap_or_default()
+    crate::dirs::home_dir().unwrap_or_default()
 }
 
 #[cfg(windows)]
@@ -274,8 +271,7 @@ fn specs() -> Vec<Spec> {
 /// Picks up any other browser registered with Windows (Arc, Thorium, ...).
 #[cfg(windows)]
 fn windows_registry_browsers(out: &mut Vec<Target>) {
-    use winreg::enums::*;
-    use winreg::RegKey;
+    use crate::win32::reg::*;
     let roots = [
         (HKEY_CURRENT_USER, r"Software\Clients\StartMenuInternet"),
         (HKEY_LOCAL_MACHINE, r"SOFTWARE\Clients\StartMenuInternet"),

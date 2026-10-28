@@ -1,0 +1,806 @@
+//! The Settings window, laid out like Rustshot's Settings board: the
+//! rail (General, then one item per browser profile), a 48 px header,
+//! the section body (scrolls) and the footer. Every change is saved on
+//! its own, a moment after the last edit.
+
+use super::*;
+use crate::config::{self, Config, CustomBrowser, Rule, RuleKind};
+use crate::ui::controls::wrap;
+use crate::ui::TextState;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+const W: u32 = 780;
+const H: u32 = 560;
+const RAIL_W: f32 = 200.0;
+const HDR_H: f32 = 56.0;
+const FOOT_H: f32 = 48.0;
+const PAD_X: f32 = 22.0;
+const BODY_TOP: f32 = 4.0;
+const BODY_BOTTOM: f32 = 16.0;
+const ROW_H: f32 = 40.0;
+const CTL: f32 = 28.0;
+const RAIL_ITEM: f32 = 34.0;
+const RAIL_PITCH: f32 = 36.0;
+const DEL_W: f32 = 28.0;
+/// Saved this long after the last change.
+const SAVE_AFTER: Duration = Duration::from_millis(400);
+
+const KINDS: [(RuleKind, &str); 4] = [(RuleKind::Domain, "Domain"), (RuleKind::Wildcard, "Wildcard"), (RuleKind::Contains, "Contains"), (RuleKind::Regex, "Regex")];
+const MINUTES: [(u64, &str); 4] = [(1, "1 min"), (5, "5 min"), (15, "15 min"), (60, "1 hour")];
+const THEMES: [(&str, &str); 3] = [("system", "System"), ("light", "Light"), ("dark", "Dark")];
+
+/// The running-app chooser over the window.
+struct AppPicker {
+    apps: Vec<String>,
+    search: TextState,
+    top: usize,
+}
+
+struct Settings {
+    cfg: Config,
+    /// The config as last written (JSON), and when it last changed.
+    saved: String,
+    changed: Option<Instant>,
+    targets: Vec<Target>,
+    /// 0: General; 1..: `targets[section - 1]`.
+    section: usize,
+    scroll: Vec<f32>,
+    content_h: f32,
+    rail_top: f32,
+    fields: HashMap<String, TextState>,
+    th: Theme,
+    is_default: bool,
+    checked_default: Instant,
+    /// A line in the footer: (text, is an error, when).
+    status: Option<(String, bool, Instant)>,
+    modal: Option<AppPicker>,
+    try_url: TextState,
+    focus_next: Option<String>,
+    close: bool,
+}
+
+impl Settings {
+    fn new() -> Settings {
+        let cfg = config::load();
+        let saved = cfg.to_json().pretty();
+        let targets = crate::browsers::detect(&cfg);
+        Settings {
+            th: crate::theme::resolve(&cfg),
+            scroll: vec![0.0; targets.len() + 1],
+            targets,
+            cfg,
+            saved,
+            changed: None,
+            section: 0,
+            content_h: 0.0,
+            rail_top: 0.0,
+            fields: HashMap::new(),
+            is_default: crate::platform::is_default(),
+            checked_default: Instant::now(),
+            status: None,
+            modal: None,
+            try_url: TextState::new("https://"),
+            focus_next: None,
+            close: false,
+        }
+    }
+
+    fn say(&mut self, text: impl Into<String>, err: bool) {
+        self.status = Some((text.into(), err, Instant::now()));
+    }
+
+    /// Write the config if it changed; pick up what the change affects.
+    fn save(&mut self) {
+        self.changed = None;
+        let now = self.cfg.to_json().pretty();
+        if now == self.saved {
+            return;
+        }
+        let before = crate::json::parse(&self.saved).map(|v| Config::from_json(&v)).unwrap_or_default();
+        match config::save(&self.cfg) {
+            Ok(()) => self.saved = now,
+            Err(e) => return self.say(format!("Could not save: {e}"), true),
+        }
+        if before.theme != self.cfg.theme || before.accent != self.cfg.accent {
+            self.th = crate::theme::resolve(&self.cfg);
+        }
+        if before.to_json().get("customBrowsers") != self.cfg.to_json().get("customBrowsers") {
+            let id = self.current().map(|t| t.id.clone());
+            self.targets = crate::browsers::detect(&self.cfg);
+            self.scroll.resize(self.targets.len() + 1, 0.0);
+            self.section = id.and_then(|id| self.targets.iter().position(|t| t.id == id)).map_or(0, |i| i + 1);
+        }
+    }
+
+    fn current(&self) -> Option<&Target> {
+        self.section.checked_sub(1).and_then(|i| self.targets.get(i))
+    }
+
+    /// A text field bound to `value` (its state kept by `id`).
+    fn field(&mut self, ui: &mut Ui, id: &str, value: &mut String) -> bool {
+        let st = self.fields.entry(id.to_string()).or_insert_with(|| TextState::new(value));
+        if !ui.focus.is_focused(id) && st.text != *value {
+            st.set(value);
+        }
+        let changed = ui.text_field(id, st);
+        if changed {
+            value.clone_from(&st.text);
+        }
+        changed
+    }
+}
+
+// --- Rows -------------------------------------------------------------------
+
+/// A board row: `label` (and `help`, wrapped) on the left, the controls
+/// `f` draws laid out right to left on the right.
+fn srow(ui: &mut Ui, tok: &Tok, label: &str, help: Option<&str>, f: impl FnOnce(&mut Ui)) {
+    let b = ui.bounds();
+    let y = ui.cursor_y();
+    let lines_max = 2;
+    let h = if help.is_some_and(|t| ui.text_w(11.0, t) > b.w * 0.55) { ROW_H + 13.0 } else { ROW_H };
+    let cy = y + h / 2.0;
+    let ctl = FRect { x: b.x, y: cy - CTL / 2.0, w: b.w, h: CTL };
+    let on = ui.enabled;
+    let free = ui.area(ctl, |ui| {
+        ui.lay.gap = 10.0;
+        ui.row_rtl(|ui| {
+            f(ui);
+            ui.row_free()
+        })
+    });
+    ui.enabled = on;
+    let lw = (free - 16.0).max(40.0);
+    let k = if on { 1.0 } else { 0.4 };
+    let lines: Vec<String> = match help {
+        Some(t) => {
+            let mut l = wrap(t, lw, |s| ui.text_w(11.0, s));
+            if l.len() > lines_max {
+                l.truncate(lines_max);
+                let last = l.pop().unwrap_or_default();
+                l.push(ui.fit_text(11.0, &format!("{last}\u{2026}"), lw));
+            }
+            l
+        }
+        None => Vec::new(),
+    };
+    let block = 15.0 + if lines.is_empty() { 0.0 } else { 1.0 + 13.0 * lines.len() as f32 };
+    let top = cy - block / 2.0;
+    let x = ui.px(b.x + 2.0);
+    let label = ui.fit_text(12.5, label, lw);
+    ui.text_at(12.5, &label, x, ui.px(top + 7.5), tok.tx.fade(k), false);
+    for (i, l) in lines.iter().enumerate() {
+        ui.text_at(11.0, l, x, ui.px(top + 16.0 + 6.5 + 13.0 * i as f32), tok.tx2.fade(k), false);
+    }
+    ui.space(h + 2.0);
+}
+
+/// A muted paragraph (wrapped to the body).
+fn note(ui: &mut Ui, tok: &Tok, text: &str) {
+    let b = ui.bounds();
+    let y = ui.cursor_y();
+    let lines = wrap(text, b.w - 4.0, |s| ui.text_w(11.5, s));
+    for (i, l) in lines.iter().enumerate() {
+        ui.text_at(11.5, l, ui.px(b.x + 2.0), ui.px(y + 7.0 + 15.0 * i as f32), tok.tx2, false);
+    }
+    ui.space(15.0 * lines.len() as f32 + 6.0);
+}
+
+/// A section heading.
+fn sec(ui: &mut Ui, tok: &Tok, s: &str) {
+    ui.sec(s, tok);
+}
+
+/// A list row: its controls 8 px apart, rows 6 px apart.
+fn hrow<R>(ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> R {
+    let g = ui.lay.gap;
+    let out = ui.row(|ui| {
+        ui.lay.gap = 8.0;
+        let out = f(ui);
+        ui.lay.gap = g;
+        out
+    });
+    ui.space(4.0);
+    out
+}
+
+/// The trash button at the end of a list row.
+fn del(ui: &mut Ui, tok: &Tok, id: &str) -> bool {
+    ui.width(DEL_W).cbutton(id, "", Some("trash"), false, tok)
+}
+
+// --- Painting ---------------------------------------------------------------
+
+impl Page for Settings {
+    fn theme(&self) -> Theme {
+        self.th
+    }
+
+    fn paint(&mut self, ui: &mut Ui, (w, h): (f32, f32)) {
+        let tok = compact(ui);
+        ui.enabled = self.modal.is_none();
+        if let Some(id) = self.focus_next.take() {
+            ui.focus.focus(&id);
+        }
+        fill_rect(ui, FRect { x: 0.0, y: 0.0, w, h }, tok.win);
+        self.body(ui, &tok, w, h);
+        self.header(ui, &tok, w);
+        self.footer(ui, &tok, w, h);
+        self.rail(ui, &tok, h);
+        if self.modal.is_some() {
+            ui.enabled = true;
+            self.app_picker(ui, &tok, w, h);
+        }
+    }
+
+    fn after(&mut self, out: Out) {
+        if out.escape {
+            if self.modal.is_some() {
+                self.modal = None;
+            } else {
+                self.close = true;
+            }
+        }
+        let now = self.cfg.to_json().pretty();
+        if now != self.saved && self.changed.is_none() {
+            self.changed = Some(Instant::now());
+        }
+        if self.close {
+            self.save();
+        }
+    }
+
+    fn done(&self) -> bool {
+        self.close
+    }
+
+    fn tick(&mut self) -> bool {
+        let mut again = false;
+        if self.changed.is_some_and(|t| t.elapsed() >= SAVE_AFTER) {
+            self.save();
+            again = true;
+        }
+        // Back from the OS's Default apps page: did it take?
+        if self.checked_default.elapsed() >= Duration::from_secs(2) {
+            self.checked_default = Instant::now();
+            let d = crate::platform::is_default();
+            again |= d != self.is_default;
+            self.is_default = d;
+        }
+        if self.status.as_ref().is_some_and(|s| s.2.elapsed() >= Duration::from_secs(6)) {
+            self.status = None;
+            again = true;
+        }
+        again
+    }
+}
+
+impl Settings {
+    fn rail(&mut self, ui: &mut Ui, tok: &Tok, h: f32) {
+        fill_rect(ui, FRect { x: 0.0, y: 0.0, w: RAIL_W, h }, tok.side);
+        line(ui, RAIL_W - 1.0, 0.0, 1.0, h, tok.sep);
+        let area = FRect { x: 10.0, y: 12.0, w: RAIL_W - 20.0, h: h - 24.0 };
+        // Profiles past the bottom scroll.
+        let full = RAIL_PITCH + 26.0 + RAIL_PITCH * self.targets.len() as f32;
+        let max = (full - area.h).max(0.0);
+        if ui.input.wheel != 0 && hovered(ui, FRect { x: 0.0, y: 0.0, w: RAIL_W, h }) {
+            self.rail_top = (self.rail_top - ui.input.wheel as f32 / 120.0 * RAIL_PITCH).clamp(0.0, max);
+        }
+        self.rail_top = self.rail_top.min(max);
+        let saved = ui.input_clip;
+        ui.input_clip = Some(phys(ui, FRect { x: 0.0, y: area.y, w: RAIL_W, h: area.h }));
+        let mut y = area.y - self.rail_top;
+        let n = self.targets.len() + 1;
+        let mut pick = None;
+        for i in 0..n {
+            if i == 1 {
+                let up = "PROFILES";
+                if y + 26.0 > area.y {
+                    ui.text_at(10.0, up, ui.px(area.x + 10.0), ui.px(y + 26.0 - 9.0), tok.tx3, true);
+                }
+                y += 26.0;
+            }
+            let r = FRect { x: area.x, y, w: area.w, h: RAIL_ITEM };
+            y += RAIL_PITCH;
+            if r.y < area.y - 1.0 || r.y1() > area.y1() + 1.0 {
+                continue;
+            }
+            let on = i == self.section;
+            let hov = hovered(ui, r);
+            if on {
+                fill_rounded(ui, r, 8.0, tok.acbg);
+                let p = phys(ui, r);
+                ui.fb.stroke_rounded(p, ui.px(8.0), ui.px(1.0), tok.acrg);
+            } else if hov {
+                fill_rounded(ui, r, 8.0, tok.hv);
+            }
+            if pressed(ui, r) {
+                pick = Some(i);
+            }
+            let c = if on { tok.acfg } else if hov { tok.ich } else { tok.tx };
+            let cy = r.y + r.h / 2.0;
+            let tx = r.x + 38.0;
+            let tw = r.x1() - tx - 6.0;
+            if i == 0 {
+                let s = ui.px(16.0);
+                let (ix, iy) = (ui.px(r.x + 11.0), ui.px(cy) - s / 2.0);
+                crate::icon_path::draw_icon(&mut ui.fb, "set-sliders", ix, iy, s, c);
+                ui.text_at(12.5, "General", ui.px(tx), ui.px(cy), c, false);
+                continue;
+            }
+            let t = &self.targets[i - 1];
+            avatar(ui, t, r.x + 19.0, cy, 22.0);
+            let name = t.profile.clone().unwrap_or_else(|| t.browser.clone());
+            let k = if t.hidden { 0.5 } else { 1.0 };
+            if t.profile.is_some() {
+                let name = ui.fit_text(12.5, &name, tw);
+                ui.text_at(12.5, &name, ui.px(tx), ui.px(cy - 6.5), c.fade(k), false);
+                let b = ui.fit_text(10.5, &t.browser, tw);
+                ui.text_at(10.5, &b, ui.px(tx), ui.px(cy + 8.0), tok.tx3.fade(k), false);
+            } else {
+                let name = ui.fit_text(12.5, &name, tw);
+                ui.text_at(12.5, &name, ui.px(tx), ui.px(cy), c.fade(k), false);
+            }
+        }
+        ui.input_clip = saved;
+        if let Some(i) = pick {
+            self.section = i;
+        }
+    }
+
+    fn header(&mut self, ui: &mut Ui, tok: &Tok, w: f32) {
+        let hw = w - RAIL_W;
+        fill_rect(ui, FRect { x: RAIL_W, y: 0.0, w: hw, h: HDR_H }, tok.win);
+        line(ui, RAIL_W, HDR_H - 1.0, hw, 1.0, tok.sep);
+        let x = RAIL_W + PAD_X;
+        let cy = HDR_H / 2.0;
+        let Some(t) = self.current().cloned() else {
+            ui.text_at(15.0, "General", ui.px(x), ui.px(cy), tok.tx, true);
+            return;
+        };
+        avatar(ui, &t, x + 15.0, cy, 30.0);
+        let tx = x + 42.0;
+        let bw = 120.0;
+        let room = w - PAD_X - bw - 12.0 - tx;
+        let name = t.profile.clone().unwrap_or_else(|| t.browser.clone());
+        let name = ui.fit_text(14.0, &name, room);
+        let sub = match (&t.profile, &t.email) {
+            (Some(_), Some(e)) => format!("{} \u{b7} {e}", t.browser),
+            (Some(_), None) => t.browser.clone(),
+            (None, _) => "Browser".into(),
+        };
+        let sub = ui.fit_text(11.0, &sub, room);
+        ui.text_at(14.0, &name, ui.px(tx), ui.px(cy - 8.0), tok.tx, true);
+        ui.text_at(11.0, &sub, ui.px(tx), ui.px(cy + 9.0), tok.tx2, false);
+        let r = FRect { x: w - PAD_X - bw, y: cy - CTL / 2.0, w: bw, h: CTL };
+        if ui.place(r).cbutton("open_profile", "Open browser", Some("set-external"), false, tok) {
+            match crate::launch::open(&t, "about:blank") {
+                Ok(()) => self.say(format!("Opened {}", t.label()), false),
+                Err(e) => self.say(e, true),
+            }
+        }
+    }
+
+    fn footer(&mut self, ui: &mut Ui, tok: &Tok, w: f32, h: f32) {
+        let fw = w - RAIL_W;
+        let y = h - FOOT_H;
+        fill_rect(ui, FRect { x: RAIL_W, y, w: fw, h: FOOT_H }, tok.win);
+        line(ui, RAIL_W, y, fw, 1.0, tok.sep);
+        let bar = FRect { x: RAIL_W + PAD_X, y: y + (FOOT_H - CTL) / 2.0, w: fw - 2.0 * PAD_X, h: CTL };
+        ui.area(bar, |ui| {
+            ui.lay.gap = 16.0;
+            ui.row(|ui| {
+                if ui.clink("open_config", "Open config file", 12.0, false, tok) {
+                    let _ = config::save(&self.cfg);
+                    crate::platform::open_in_editor(&config::dir().join("config.json"));
+                }
+                if let Some((text, err, _)) = &self.status {
+                    let room = ui.row_free() - 90.0;
+                    let t = ui.fit_text(11.5, text, room);
+                    let r = ui.alloc(Some(room), CTL);
+                    let c = if *err { tok.er } else { tok.tx2 };
+                    ui.text_at(11.5, &t, r.x, r.y + r.h / 2.0, c, false);
+                }
+            })
+        });
+        ui.area(bar, |ui| {
+            ui.row_rtl(|ui| {
+                if ui.width(80.0).cbutton("close", "Done", None, true, tok) {
+                    self.close = true;
+                }
+            })
+        });
+    }
+
+    fn body(&mut self, ui: &mut Ui, tok: &Tok, w: f32, h: f32) {
+        let vp = FRect { x: RAIL_W, y: HDR_H, w: w - RAIL_W, h: h - HDR_H - FOOT_H };
+        let sec_i = self.section.min(self.scroll.len() - 1);
+        let max = (self.content_h - vp.h).max(0.0);
+        if ui.input.wheel != 0 && hovered(ui, vp) {
+            self.scroll[sec_i] -= ui.input.wheel as f32 / 120.0 * 48.0;
+        }
+        self.scroll[sec_i] = self.scroll[sec_i].clamp(0.0, max);
+        let top = HDR_H + BODY_TOP - self.scroll[sec_i];
+        let area = FRect { x: RAIL_W + PAD_X, y: top, w: vp.w - 2.0 * PAD_X, h: 10_000.0 };
+        ui.input_clip = Some(phys(ui, vp));
+        let end = ui.area(area, |ui| {
+            ui.lay.gap = 2.0;
+            match self.current().cloned() {
+                None => self.general(ui, tok),
+                Some(t) => self.profile(ui, tok, &t),
+            }
+            ui.cursor_y()
+        });
+        ui.input_clip = None;
+        self.content_h = end - top + BODY_TOP + BODY_BOTTOM;
+        // A scroll mark when the section is taller than the view.
+        if max > 0.0 {
+            let th = vp.h * vp.h / self.content_h;
+            let ty = vp.y + (vp.h - th) * self.scroll[sec_i] / max;
+            fill_rounded(ui, FRect { x: w - 6.0, y: ty, w: 3.0, h: th }, 1.5, tok.bd);
+        }
+    }
+
+    // --- General ------------------------------------------------------------
+
+    fn general(&mut self, ui: &mut Ui, tok: &Tok) {
+        sec(ui, tok, "Default browser");
+        let (label, help) = if self.is_default {
+            ("BrowserProfiler is your default browser", "Links from other apps come here first, then open in the right profile.")
+        } else {
+            ("BrowserProfiler is not the default browser", "Make it the default so links from mail, chat and other apps come here.")
+        };
+        let mut make = false;
+        srow(ui, tok, label, Some(help), |ui| {
+            if self.is_default {
+                let r = ui.alloc(Some(24.0), CTL);
+                let s = ui.px(18.0);
+                crate::icon_path::draw_icon(&mut ui.fb, "check", r.x + (r.w - s) / 2.0, r.y + (r.h - s) / 2.0, s, ui.theme.success);
+            } else {
+                make = ui.cbutton("make_default", "Make default", None, true, tok);
+            }
+        });
+        if make {
+            match crate::platform::register() {
+                Ok(m) => self.say(m, false),
+                Err(e) => self.say(e, true),
+            }
+            self.is_default = crate::platform::is_default();
+        }
+
+        let mut names: Vec<String> = vec!["Show the picker".into()];
+        names.extend(self.targets.iter().map(|t| t.label()));
+        let mut sel = self.cfg.default_target.as_ref().and_then(|id| self.targets.iter().position(|t| &t.id == id)).map_or(0, |i| i + 1);
+        srow(ui, tok, "When no rule matches", Some("Ask every time, or open one profile right away. Hold Shift while clicking a link to always get the picker."), |ui| {
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            ui.width(220.0).dropdown("fallback", &refs, &mut sel);
+        });
+        self.cfg.default_target = sel.checked_sub(1).and_then(|i| self.targets.get(i)).map(|t| t.id.clone());
+
+        sec(ui, tok, "Links");
+        srow(ui, tok, "Unwrap tracking links", Some("Outlook Safe Links and Google, Facebook, YouTube and Slack redirects open as the real link."), |ui| {
+            ui.switch("unwrap", &mut self.cfg.unwrap_links, tok);
+        });
+        srow(ui, tok, "Keep sign-ins in one profile", Some("A login page or localhost callback opened by the same app goes to the profile used just before it."), |ui| {
+            ui.switch("follow", &mut self.cfg.follow_login, tok);
+        });
+        let mut m = MINUTES.iter().position(|(v, _)| *v == self.cfg.follow_minutes).unwrap_or(1);
+        let on = ui.enabled;
+        ui.enabled = on && self.cfg.follow_login;
+        srow(ui, tok, "Follow a sign-in for", None, |ui| {
+            let labels: Vec<&str> = MINUTES.iter().map(|(_, l)| *l).collect();
+            ui.seg("follow_minutes", &labels, &mut m, tok);
+        });
+        ui.enabled = on;
+        self.cfg.follow_minutes = MINUTES[m.min(MINUTES.len() - 1)].0;
+
+        sec(ui, tok, "Login sites");
+        note(ui, tok, "Pages that count as a sign-in step. Use * for any part, like *.okta.com or github.com/login*.");
+        let mut gone = None;
+        let mut hosts = std::mem::take(&mut self.cfg.login_hosts);
+        for (i, host) in hosts.iter_mut().enumerate() {
+            hrow(ui, |ui| {
+                let free = ui.row_free() - DEL_W - ui.lay.gap;
+                ui.width(free);
+                self.field(ui, &format!("login{i}"), host);
+                if del(ui, tok, &format!("login_del{i}")) {
+                    gone = Some(i);
+                }
+            });
+        }
+        if let Some(i) = gone {
+            hosts.remove(i);
+        }
+        let add = hrow(ui, |ui| ui.cbutton("login_add", "Add login site", Some("plus"), false, tok));
+        if add {
+            hosts.push(String::new());
+            self.focus_next = Some(format!("login{}", hosts.len() - 1));
+        }
+        self.cfg.login_hosts = hosts;
+
+        sec(ui, tok, "Try a link");
+        note(ui, tok, "See where a link would go with your rules.");
+        let mut check = false;
+        let mut open = false;
+        hrow(ui, |ui| {
+            let bw = ui.cbutton_width("Open", false) + ui.cbutton_width("Check", false) + 2.0 * ui.lay.gap;
+            let free = ui.row_free() - bw;
+            ui.width(free).text_field("try_url", &mut self.try_url);
+            check = ui.cbutton("try_check", "Check", None, false, tok);
+            open = ui.cbutton("try_open", "Open", None, false, tok);
+        });
+        if check || open {
+            match crate::router::normalize_input(self.try_url.text.trim()) {
+                None => self.say("That is not a web link", true),
+                Some(url) => {
+                    let ids: Vec<String> = self.targets.iter().map(|t| t.id.clone()).collect();
+                    let d = crate::router::decide(&self.cfg, &ids, &config::State::default(), &url, None, config::now());
+                    let whom = d.target.as_ref().and_then(|id| self.targets.iter().find(|t| &t.id == id)).map(|t| t.label());
+                    let msg = match whom {
+                        Some(l) => format!("Opens in {l} ({})", d.reason),
+                        None => format!("Shows the picker ({})", d.reason),
+                    };
+                    self.say(msg, false);
+                    if open {
+                        let _ = config::save(&self.cfg);
+                        if let Err(url) = crate::route(&url, None, false) {
+                            crate::platform::spawn_self(&["--pick", &url]);
+                        }
+                    }
+                }
+            }
+        }
+
+        sec(ui, tok, "Other browsers");
+        note(ui, tok, "Any program that opens links: a name, its path, and arguments ({url} places the link, otherwise it goes last).");
+        let mut gone = None;
+        let mut list = std::mem::take(&mut self.cfg.custom_browsers);
+        for (i, b) in list.iter_mut().enumerate() {
+            hrow(ui, |ui| {
+                ui.width(130.0);
+                self.field(ui, &format!("cb_name{i}"), &mut b.name);
+                let free = ui.row_free() - 120.0 - DEL_W - 2.0 * ui.lay.gap;
+                ui.width(free);
+                self.field(ui, &format!("cb_path{i}"), &mut b.path);
+                ui.width(120.0);
+                self.field(ui, &format!("cb_args{i}"), &mut b.args);
+                if del(ui, tok, &format!("cb_del{i}")) {
+                    gone = Some(i);
+                }
+            });
+        }
+        if let Some(i) = gone {
+            list.remove(i);
+        }
+        if hrow(ui, |ui| ui.cbutton("cb_add", "Add browser", Some("plus"), false, tok)) {
+            list.push(CustomBrowser { name: "My browser".into(), path: String::new(), args: String::new() });
+            self.focus_next = Some(format!("cb_path{}", list.len() - 1));
+        }
+        self.cfg.custom_browsers = list;
+
+        sec(ui, tok, "Appearance");
+        let mut t = THEMES.iter().position(|(v, _)| self.cfg.theme.eq_ignore_ascii_case(v)).unwrap_or(0);
+        srow(ui, tok, "Theme", None, |ui| {
+            let labels: Vec<&str> = THEMES.iter().map(|(_, l)| *l).collect();
+            ui.seg("theme", &labels, &mut t, tok);
+        });
+        self.cfg.theme = THEMES[t.min(THEMES.len() - 1)].0.into();
+        let hex = |c: C4| format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b);
+        let cur = self.cfg.accent.to_ascii_lowercase();
+        let mut pick = None;
+        srow(ui, tok, "Accent", None, |ui| {
+            ui.lay.gap = 10.0;
+            for a in crate::theme::ACCENTS.iter().rev() {
+                if ui.swatch(&format!("accent_{}", a.0.to_lowercase()), Some(a.1), cur == hex(a.1), tok) {
+                    pick = Some(hex(a.1));
+                }
+            }
+            if ui.swatch("accent_default", Some(crate::theme::DARK.accent), cur.is_empty(), tok) {
+                pick = Some(String::new());
+            }
+        });
+        if let Some(p) = pick {
+            self.cfg.accent = p;
+        }
+    }
+
+    // --- One profile --------------------------------------------------------
+
+    fn profile(&mut self, ui: &mut Ui, tok: &Tok, t: &Target) {
+        sec(ui, tok, "Picker");
+        let mut shown = !self.cfg.hidden.contains(&t.id);
+        srow(ui, tok, "Show in the picker", Some("A hidden profile still opens links its rules send to it."), |ui| {
+            ui.switch("shown", &mut shown, tok);
+        });
+        if shown == self.cfg.hidden.contains(&t.id) {
+            if shown {
+                self.cfg.hidden.retain(|h| h != &t.id);
+            } else {
+                self.cfg.hidden.push(t.id.clone());
+            }
+            if let Some(x) = self.targets.iter_mut().find(|x| x.id == t.id) {
+                x.hidden = !shown;
+            }
+        }
+        let mut fallback = self.cfg.default_target.as_deref() == Some(&t.id);
+        srow(ui, tok, "Use when no rule matches", Some("Links that match no rule open here without asking."), |ui| {
+            ui.switch("fallback", &mut fallback, tok);
+        });
+        if fallback {
+            self.cfg.default_target = Some(t.id.clone());
+        } else if self.cfg.default_target.as_deref() == Some(&t.id) {
+            self.cfg.default_target = None;
+        }
+
+        // Sites.
+        sec(ui, tok, "Sites");
+        note(ui, tok, "Links to these sites open in this profile. Domain covers its subdomains too.");
+        let mut rules = std::mem::take(&mut self.cfg.rules);
+        let mut gone = None;
+        let mut any = false;
+        for (i, r) in rules.iter_mut().enumerate() {
+            if r.target != t.id || r.kind == RuleKind::Source {
+                continue;
+            }
+            any = true;
+            hrow(ui, |ui| {
+                ui.switch(&format!("rule_on{i}"), &mut r.enabled, tok);
+                let mut k = KINDS.iter().position(|(kind, _)| *kind == r.kind).unwrap_or(0);
+                let labels: Vec<&str> = KINDS.iter().map(|(_, l)| *l).collect();
+                if ui.width(104.0).dropdown(&format!("rule_kind{i}"), &labels, &mut k) {
+                    r.kind = KINDS[k].0;
+                }
+                let free = ui.row_free() - DEL_W - ui.lay.gap;
+                ui.width(free);
+                self.field(ui, &format!("rule{i}"), &mut r.pattern);
+                if del(ui, tok, &format!("rule_del{i}")) {
+                    gone = Some(i);
+                }
+            });
+            if r.kind == RuleKind::Regex && !r.pattern.is_empty() && crate::regex::Regex::new(&r.pattern).is_err() {
+                let y = ui.cursor_y();
+                let b = ui.bounds();
+                ui.text_at(11.0, "Not a valid regular expression", ui.px(b.x + 150.0), ui.px(y + 6.0), tok.er, false);
+                ui.space(16.0);
+            }
+        }
+        if !any {
+            note(ui, tok, "No sites yet.");
+        }
+        if hrow(ui, |ui| ui.cbutton("site_add", "Add site", Some("plus"), false, tok)) {
+            rules.push(Rule { kind: RuleKind::Domain, pattern: String::new(), target: t.id.clone(), enabled: true });
+            self.focus_next = Some(format!("rule{}", rules.len() - 1));
+        }
+
+        // Apps.
+        sec(ui, tok, "Apps");
+        note(ui, tok, "Links clicked in these apps open in this profile. Site rules come first.");
+        let mut any = false;
+        for (i, r) in rules.iter_mut().enumerate() {
+            if r.target != t.id || r.kind != RuleKind::Source {
+                continue;
+            }
+            any = true;
+            hrow(ui, |ui| {
+                ui.switch(&format!("rule_on{i}"), &mut r.enabled, tok);
+                let free = ui.row_free() - DEL_W - ui.lay.gap;
+                ui.width(free);
+                self.field(ui, &format!("rule{i}"), &mut r.pattern);
+                if del(ui, tok, &format!("rule_del{i}")) {
+                    gone = Some(i);
+                }
+            });
+        }
+        if !any {
+            note(ui, tok, "No apps yet.");
+        }
+        let (mut pick, mut type_) = (false, false);
+        hrow(ui, |ui| {
+            pick = ui.cbutton("app_pick", "Pick a running app\u{2026}", Some("window"), false, tok);
+            type_ = ui.cbutton("app_add", "Type a name", Some("plus"), false, tok);
+        });
+        if type_ {
+            rules.push(Rule { kind: RuleKind::Source, pattern: String::new(), target: t.id.clone(), enabled: true });
+            self.focus_next = Some(format!("rule{}", rules.len() - 1));
+        }
+        if let Some(i) = gone {
+            rules.remove(i);
+            // Ids follow positions: forget the fields after it.
+            self.fields.retain(|k, _| !k.starts_with("rule"));
+        }
+        self.cfg.rules = rules;
+        if pick {
+            let mut apps = crate::platform::running_apps();
+            apps.retain(|a| !a.eq_ignore_ascii_case(crate::platform::APP_NAME));
+            self.modal = Some(AppPicker { apps, search: TextState::default(), top: 0 });
+            self.focus_next = Some("app_search".into());
+        }
+    }
+
+    // --- The running-app chooser --------------------------------------------
+
+    fn app_picker(&mut self, ui: &mut Ui, tok: &Tok, w: f32, h: f32) {
+        let Some(m) = self.modal.as_mut() else { return };
+        let (cw, ch) = (400.0, (h - 80.0).min(440.0));
+        let card = FRect { x: ((w - cw) / 2.0).round(), y: ((h - ch) / 2.0).round(), w: cw, h: ch };
+        ui.modal_card(card);
+        // (The kit's surface is see-through: the card is opaque here.)
+        fill_rounded(ui, card, 12.0, tok.win);
+        let p = phys(ui, card);
+        ui.fb.stroke_rounded(p, ui.px(12.0), ui.px(1.0), tok.sep);
+        let pad = 20.0;
+        let inner = cw - 2.0 * pad;
+        ui.text_at(14.0, "Pick an app", ui.px(card.x + pad), ui.px(card.y + pad + 8.0), tok.tx, true);
+        ui.text_at(11.5, "Links clicked in it will open in this profile.", ui.px(card.x + pad), ui.px(card.y + pad + 28.0), tok.tx2, false);
+        ui.area(FRect { x: card.x + pad, y: card.y + pad + 44.0, w: inner, h: CTL }, |ui| {
+            ui.field_icon = Some("search");
+            if ui.text_field("app_search", &mut m.search) {
+                m.top = 0;
+            }
+        });
+        let q = m.search.text.trim().to_lowercase();
+        let list: Vec<&String> = m.apps.iter().filter(|a| q.is_empty() || a.to_lowercase().contains(&q)).collect();
+        let ly = card.y + pad + 44.0 + CTL + 10.0;
+        let lh = card.y1() - pad - CTL - 12.0 - ly;
+        let rh = 30.0;
+        let rows = (lh / rh).floor().max(1.0) as usize;
+        let max = list.len().saturating_sub(rows);
+        if ui.input.wheel != 0 && hovered(ui, FRect { x: card.x, y: ly, w: cw, h: lh }) {
+            m.top = if ui.input.wheel > 0 { m.top.saturating_sub(2) } else { (m.top + 2).min(max) };
+        }
+        m.top = m.top.min(max);
+        let mut chosen = None;
+        if list.is_empty() {
+            let msg = if m.apps.is_empty() { "No apps with windows found." } else { "No app matches. Use Add to take the name as typed." };
+            ui.text_at(12.0, msg, ui.px(card.x + pad), ui.px(ly + rh / 2.0), tok.tx2, false);
+        }
+        for (row, a) in list.iter().skip(m.top).take(rows).enumerate() {
+            let r = FRect { x: card.x + pad - 6.0, y: ly + row as f32 * rh, w: inner + 12.0, h: rh - 2.0 };
+            if hovered(ui, r) {
+                fill_rounded(ui, r, 6.0, tok.hv);
+            }
+            if pressed(ui, r) {
+                chosen = Some((*a).clone());
+            }
+            let s = ui.px(15.0);
+            let (ix, iy) = (ui.px(r.x + 8.0), ui.px(r.y + r.h / 2.0) - s / 2.0);
+            crate::icon_path::draw_icon(&mut ui.fb, "window", ix, iy, s, tok.ic);
+            let name = ui.fit_text(12.5, a, r.w - 44.0);
+            ui.text_at(12.5, &name, ui.px(r.x + 32.0), ui.px(r.y + r.h / 2.0), tok.tx, false);
+        }
+        let bar = FRect { x: card.x + pad, y: card.y1() - pad - CTL, w: inner, h: CTL };
+        let typed = m.search.text.trim().to_string();
+        let mut cancel = false;
+        ui.area(bar, |ui| {
+            ui.lay.gap = 8.0;
+            ui.row_rtl(|ui| {
+                cancel = ui.width(76.0).cbutton("app_cancel", "Cancel", None, false, tok);
+                ui.enabled = !typed.is_empty();
+                if ui.width(76.0).cbutton("app_typed", "Add", None, list.is_empty(), tok) {
+                    chosen = Some(typed.clone());
+                }
+                ui.enabled = true;
+            })
+        });
+        if cancel {
+            self.modal = None;
+        }
+        if let Some(app) = chosen {
+            self.modal = None;
+            if let Some(t) = self.current() {
+                let name = crate::router::app_name(&app);
+                let id = t.id.clone();
+                self.cfg.rules.retain(|r| !(r.kind == RuleKind::Source && r.pattern.eq_ignore_ascii_case(&name)));
+                self.cfg.rules.push(Rule { kind: RuleKind::Source, pattern: name, target: id, enabled: true });
+                self.fields.retain(|k, _| !k.starts_with("rule"));
+            }
+        }
+    }
+}
+
+/// Show Settings until it is closed.
+pub fn run() {
+    let mut s = Settings::new();
+    run_page(&mut s, "BrowserProfiler", W, H, false);
+}

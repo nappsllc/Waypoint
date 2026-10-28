@@ -8,11 +8,11 @@ pub const APP_NAME: &str = "BrowserProfiler";
 /// Best-effort name of the app the link came from (e.g. "Kiro", "Slack").
 #[cfg(windows)]
 pub fn source_app() -> Option<String> {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{
+    use crate::win32::CloseHandle;
+    use crate::win32::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    use crate::win32::{GetForegroundWindow, GetWindowThreadProcessId};
     // The window that had focus when the link was clicked is the most
     // reliable signal: apps often open links via a broker process.
     unsafe {
@@ -92,17 +92,17 @@ pub fn source_app() -> Option<String> {
 /// Holding Shift while clicking a link always shows the picker.
 #[cfg(windows)]
 pub fn force_picker() -> bool {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT};
+    use crate::win32::{GetAsyncKeyState, VK_SHIFT};
     unsafe { GetAsyncKeyState(VK_SHIFT as i32) < 0 }
 }
 
 #[cfg(target_os = "macos")]
 pub fn force_picker() -> bool {
     #[link(name = "CoreGraphics", kind = "framework")]
-    extern "C" {
-        fn CGEventSourceFlagsState(state: i32) -> u64;
+    unsafe extern "C" {
+        fn CGEventSourceFlagsState(state: u32) -> u64;
     }
-    const HID_SYSTEM_STATE: i32 = 1;
+    const HID_SYSTEM_STATE: u32 = 1;
     const SHIFT: u64 = 0x0002_0000;
     unsafe { CGEventSourceFlagsState(HID_SYSTEM_STATE) & SHIFT != 0 }
 }
@@ -115,20 +115,15 @@ pub fn force_picker() -> bool {
 /// Lets the browser we start take focus (Windows blocks it otherwise).
 #[cfg(windows)]
 pub fn allow_foreground() {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+    use crate::win32::{AllowSetForegroundWindow, ASFW_ANY};
     unsafe {
         AllowSetForegroundWindow(ASFW_ANY);
     }
 }
 
-pub fn open_path(p: &Path) {
-    #[cfg(windows)]
-    let cmd = "explorer";
-    #[cfg(target_os = "macos")]
-    let cmd = "open";
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let cmd = "xdg-open";
-    let _ = std::process::Command::new(cmd).arg(p).spawn();
+#[cfg(all(unix, not(target_os = "macos")))]
+fn open_path(p: &Path) {
+    let _ = std::process::Command::new("xdg-open").arg(p).spawn();
 }
 
 /// Starts another copy of ourselves (picker or settings window).
@@ -159,18 +154,20 @@ pub fn running_apps() -> Vec<String> {
 
 #[cfg(windows)]
 fn running_apps_raw() -> Vec<String> {
-    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
+    use crate::win32::{BOOL, HWND, LPARAM};
+    use crate::win32::{
         EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible,
     };
     // Apps = processes that own a visible, titled window.
     unsafe extern "system" fn each(hwnd: HWND, data: LPARAM) -> BOOL {
-        let pids = &mut *(data as *mut Vec<u32>);
-        if IsWindowVisible(hwnd) != 0 && GetWindowTextLengthW(hwnd) > 0 {
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(hwnd, &mut pid);
-            if pid != 0 && !pids.contains(&pid) {
-                pids.push(pid);
+        unsafe {
+            let pids = &mut *(data as *mut Vec<u32>);
+            if IsWindowVisible(hwnd) != 0 && GetWindowTextLengthW(hwnd) > 0 {
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(hwnd, &mut pid);
+                if pid != 0 && !pids.contains(&pid) {
+                    pids.push(pid);
+                }
             }
         }
         1
@@ -182,8 +179,8 @@ fn running_apps_raw() -> Vec<String> {
 
 #[cfg(windows)]
 fn process_name(pid: u32) -> Option<String> {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{
+    use crate::win32::CloseHandle;
+    use crate::win32::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     unsafe {
@@ -240,36 +237,11 @@ fn running_apps_raw() -> Vec<String> {
         .collect()
 }
 
-/// Whether the OS is in dark mode.
-pub fn is_dark() -> bool {
-    #[cfg(windows)]
-    {
-        use winreg::enums::HKEY_CURRENT_USER;
-        winreg::RegKey::predef(HKEY_CURRENT_USER)
-            .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
-            .and_then(|k| k.get_value::<u32, _>("AppsUseLightTheme"))
-            .is_ok_and(|v| v == 0)
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("defaults")
-            .args(["read", "-g", "AppleInterfaceStyle"])
-            .output()
-            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("Dark"))
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("gsettings")
-            .args(["get", "org.gnome.desktop.interface", "color-scheme"])
-            .output()
-            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("dark"))
-    }
-}
 
 /// Keeps the picker above other windows and gives it focus.
 #[cfg(windows)]
 pub fn bring_to_front(hwnd: *mut std::ffi::c_void) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
+    use crate::win32::{
         SetForegroundWindow, SetWindowPos, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE,
     };
     unsafe {
@@ -295,8 +267,7 @@ const HTML_PROG_ID: &str = "BrowserProfilerHTML";
 
 #[cfg(windows)]
 pub fn register() -> Result<String, String> {
-    use winreg::enums::*;
-    use winreg::RegKey;
+    use crate::win32::reg::*;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = exe.to_string_lossy().to_string();
     let open_cmd = format!("\"{exe}\" \"%1\"");
@@ -315,6 +286,15 @@ pub fn register() -> Result<String, String> {
         let (c, _) = k.create_subkey(r"shell\open\command").map_err(e)?;
         c.set_value("", &open_cmd).map_err(e)?;
     }
+
+    // browserprofiler:<url>, for the bookmarklet and extensions.
+    let (k, _) = hkcu.create_subkey(format!(r"Software\Classes\{}", crate::router::OWN_SCHEME)).map_err(e)?;
+    k.set_value("", &"URL:BrowserProfiler").map_err(e)?;
+    k.set_value("URL Protocol", &"").map_err(e)?;
+    let (i, _) = k.create_subkey("DefaultIcon").map_err(e)?;
+    i.set_value("", &icon).map_err(e)?;
+    let (c, _) = k.create_subkey(r"shell\open\command").map_err(e)?;
+    c.set_value("", &open_cmd).map_err(e)?;
 
     let base = format!(r"Software\Clients\StartMenuInternet\{APP_NAME}");
     let (k, _) = hkcu.create_subkey(&base).map_err(e)?;
@@ -346,12 +326,12 @@ pub fn register() -> Result<String, String> {
 
 #[cfg(windows)]
 pub fn unregister() -> Result<String, String> {
-    use winreg::enums::*;
-    use winreg::RegKey;
+    use crate::win32::reg::*;
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let _ = hkcu.delete_subkey_all(format!(r"Software\Clients\StartMenuInternet\{APP_NAME}"));
     let _ = hkcu.delete_subkey_all(format!(r"Software\Classes\{PROG_ID}"));
     let _ = hkcu.delete_subkey_all(format!(r"Software\Classes\{HTML_PROG_ID}"));
+    let _ = hkcu.delete_subkey_all(format!(r"Software\Classes\{}", crate::router::OWN_SCHEME));
     if let Ok(k) = hkcu.open_subkey_with_flags(r"Software\RegisteredApplications", KEY_WRITE) {
         let _ = k.delete_value(APP_NAME);
     }
@@ -362,8 +342,7 @@ pub fn unregister() -> Result<String, String> {
 
 #[cfg(windows)]
 pub fn is_default() -> bool {
-    use winreg::enums::*;
-    use winreg::RegKey;
+    use crate::win32::reg::*;
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     ["UserChoiceLatest", "UserChoice"].iter().any(|leaf| {
         hkcu.open_subkey(format!(r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\{leaf}"))
@@ -374,7 +353,7 @@ pub fn is_default() -> bool {
 
 #[cfg(windows)]
 fn notify_assoc_changed() {
-    use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+    use crate::win32::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, std::ptr::null(), std::ptr::null()) };
 }
 
@@ -392,28 +371,34 @@ fn open_uri(uri: &str) {
 
 #[cfg(target_os = "macos")]
 mod ls {
-    use core_foundation::base::TCFType;
-    use core_foundation::string::{CFString, CFStringRef};
+    use crate::wind::{msg0, ns_string, objc_sel};
+    use core::ffi::{c_char, c_void, CStr};
 
+    // NSString and CFString are toll-free bridged.
     #[link(name = "CoreServices", kind = "framework")]
-    extern "C" {
-        fn LSSetDefaultHandlerForURLScheme(scheme: CFStringRef, bundle: CFStringRef) -> i32;
-        fn LSCopyDefaultHandlerForURLScheme(scheme: CFStringRef) -> CFStringRef;
+    unsafe extern "C" {
+        fn LSSetDefaultHandlerForURLScheme(scheme: *mut c_void, bundle: *mut c_void) -> i32;
+        fn LSCopyDefaultHandlerForURLScheme(scheme: *mut c_void) -> *mut c_void;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFRelease(cf: *const c_void);
     }
 
     pub fn set(scheme: &str, bundle: &str) -> i32 {
-        let s = CFString::new(scheme);
-        let b = CFString::new(bundle);
-        unsafe { LSSetDefaultHandlerForURLScheme(s.as_concrete_TypeRef(), b.as_concrete_TypeRef()) }
+        unsafe { LSSetDefaultHandlerForURLScheme(ns_string(scheme), ns_string(bundle)) }
     }
 
     pub fn get(scheme: &str) -> Option<String> {
-        let s = CFString::new(scheme);
-        let r = unsafe { LSCopyDefaultHandlerForURLScheme(s.as_concrete_TypeRef()) };
-        if r.is_null() {
-            None
-        } else {
-            Some(unsafe { CFString::wrap_under_create_rule(r) }.to_string())
+        unsafe {
+            let r = LSCopyDefaultHandlerForURLScheme(ns_string(scheme));
+            if r.is_null() {
+                return None;
+            }
+            let p: *const c_char = msg0(r, objc_sel(c"UTF8String"));
+            let out = (!p.is_null()).then(|| CStr::from_ptr(p).to_string_lossy().into_owned());
+            CFRelease(r);
+            out
         }
     }
 }
@@ -429,6 +414,7 @@ pub fn register() -> Result<String, String> {
             return Err(format!("macOS refused ({rc}). Move BrowserProfiler.app to Applications and try again."));
         }
     }
+    let _ = ls::set(crate::router::OWN_SCHEME, BUNDLE_ID);
     Ok("Confirm \u{201c}Use BrowserProfiler\u{201d} in the dialog macOS shows.".into())
 }
 
@@ -451,7 +437,7 @@ const DESKTOP_ID: &str = "browserprofiler.desktop";
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn desktop_path() -> PathBuf {
-    dirs::data_dir().unwrap_or_default().join("applications").join(DESKTOP_ID)
+    crate::dirs::data_dir().unwrap_or_default().join("applications").join(DESKTOP_ID)
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -474,7 +460,7 @@ pub fn register() -> Result<String, String> {
         "[Desktop Entry]\nType=Application\nName={APP_NAME}\nGenericName=Web Browser\n\
          Comment=Open every link in the right browser and profile\nExec=\"{exe}\" %u\nIcon=web-browser\n\
          Terminal=false\nStartupNotify=false\nCategories=Network;WebBrowser;\n\
-         MimeType=x-scheme-handler/http;x-scheme-handler/https;text/html;application/xhtml+xml;\n"
+         MimeType=x-scheme-handler/http;x-scheme-handler/https;x-scheme-handler/browserprofiler;text/html;application/xhtml+xml;\n"
     );
     let path = desktop_path();
     if let Some(dir) = path.parent() {
@@ -490,6 +476,7 @@ pub fn register() -> Result<String, String> {
         let _ = crate::config::save_state(&st);
     }
     let ok = run("xdg-settings", &["set", "default-web-browser", DESKTOP_ID]).is_some();
+    let _ = run("xdg-mime", &["default", DESKTOP_ID, "x-scheme-handler/browserprofiler"]);
     for mime in ["x-scheme-handler/http", "x-scheme-handler/https", "text/html"] {
         let _ = run("xdg-mime", &["default", DESKTOP_ID, mime]);
     }

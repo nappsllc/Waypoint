@@ -2,16 +2,11 @@
 //! A tiny background agent receives them, routes them, and starts a copy
 //! of itself with `--pick` when the picker is needed.
 
-use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, NSObject, Sel};
-use objc2::{define_class, msg_send, sel, AllocAnyThread};
-use std::ffi::CStr;
-use std::os::raw::c_char;
+use crate::macos_objc::make_class;
+use crate::wind::{msg0, msg1, msg4, objc_cls, objc_sel};
+use core::ffi::{c_char, c_void, CStr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
-
-#[link(name = "AppKit", kind = "framework")]
-extern "C" {}
 
 const fn four_cc(s: &[u8; 4]) -> u32 {
     (s[0] as u32) << 24 | (s[1] as u32) << 16 | (s[2] as u32) << 8 | s[3] as u32
@@ -23,77 +18,78 @@ const KEY_SENDER_PID: u32 = four_cc(b"spid");
 static GOT_URL: AtomicBool = AtomicBool::new(false);
 static LAST_ACTIVITY: AtomicU64 = AtomicU64::new(0);
 
-fn class(name: &CStr) -> &'static AnyClass {
-    AnyClass::get(name).expect("missing Cocoa class")
-}
-
-unsafe fn ns_string(obj: &AnyObject) -> Option<String> {
-    let p: *const c_char = msg_send![obj, UTF8String];
-    (!p.is_null()).then(|| CStr::from_ptr(p).to_string_lossy().into_owned())
+unsafe fn ns_str(obj: *mut c_void) -> Option<String> {
+    if obj.is_null() {
+        return None;
+    }
+    let p: *const c_char = unsafe { msg0(obj, objc_sel(c"UTF8String")) };
+    (!p.is_null()).then(|| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned())
 }
 
 /// Name of the app that sent the Apple Event (e.g. "Kiro").
-unsafe fn sender_name(event: &AnyObject) -> Option<String> {
-    let d: Option<Retained<AnyObject>> = msg_send![event, attributeDescriptorForKeyword: KEY_SENDER_PID];
-    let pid: i32 = msg_send![&*d?, int32Value];
-    if pid <= 0 {
-        return crate::platform::source_app();
+unsafe fn sender_name(event: *mut c_void) -> Option<String> {
+    unsafe {
+        let d: *mut c_void = msg1(event, objc_sel(c"attributeDescriptorForKeyword:"), KEY_SENDER_PID);
+        if d.is_null() {
+            return crate::platform::source_app();
+        }
+        let pid: i32 = msg0(d, objc_sel(c"int32Value"));
+        if pid <= 0 {
+            return crate::platform::source_app();
+        }
+        let app: *mut c_void =
+            msg1(objc_cls(c"NSRunningApplication"), objc_sel(c"runningApplicationWithProcessIdentifier:"), pid);
+        if app.is_null() {
+            return None;
+        }
+        ns_str(msg0(app, objc_sel(c"localizedName")))
     }
-    let app: Option<Retained<AnyObject>> =
-        msg_send![class(c"NSRunningApplication"), runningApplicationWithProcessIdentifier: pid];
-    let name: Option<Retained<AnyObject>> = msg_send![&*app?, localizedName];
-    ns_string(&name?)
 }
 
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[name = "BPURLHandler"]
-    struct Handler;
-
-    impl Handler {
-        #[unsafe(method(handleGetURL:withReplyEvent:))]
-        fn handle_get_url(&self, event: *mut AnyObject, _reply: *mut AnyObject) {
-            GOT_URL.store(true, Ordering::SeqCst);
-            LAST_ACTIVITY.store(crate::config::now(), Ordering::SeqCst);
-            let Some(event) = (unsafe { event.as_ref() }) else { return };
-            let url = unsafe {
-                let d: Option<Retained<AnyObject>> = msg_send![event, paramDescriptorForKeyword: KEY_DIRECT_OBJECT];
-                d.and_then(|d| {
-                    let s: Option<Retained<AnyObject>> = msg_send![&*d, stringValue];
-                    s.and_then(|s| ns_string(&s))
-                })
-            };
-            let Some(url) = url.and_then(|u| crate::router::normalize_input(&u)) else { return };
-            let source = unsafe { sender_name(event) };
-            crate::handle_link(&url, source);
-        }
+/// `-handleGetURL:withReplyEvent:`
+extern "C" fn handle_get_url(_this: *mut c_void, _sel: usize, event: *mut c_void, _reply: *mut c_void) {
+    GOT_URL.store(true, Ordering::SeqCst);
+    LAST_ACTIVITY.store(crate::config::now(), Ordering::SeqCst);
+    if event.is_null() {
+        return;
     }
-);
+    let url = unsafe {
+        let d: *mut c_void = msg1(event, objc_sel(c"paramDescriptorForKeyword:"), KEY_DIRECT_OBJECT);
+        if d.is_null() { None } else { ns_str(msg0(d, objc_sel(c"stringValue"))) }
+    };
+    let Some(url) = url.and_then(|u| crate::router::normalize_input(&u)) else { return };
+    let source = unsafe { sender_name(event) };
+    crate::handle_link(&url, source);
+}
 
 /// Receive links in this process (agent, picker and settings windows alike,
 /// because macOS may deliver a link to any running copy of the app).
 pub fn install_handler() {
     unsafe {
-        let handler: Retained<Handler> = msg_send![Handler::alloc(), init];
-        let manager: Retained<AnyObject> = msg_send![class(c"NSAppleEventManager"), sharedAppleEventManager];
-        let selector: Sel = sel!(handleGetURL:withReplyEvent:);
-        let _: () = msg_send![
-            &*manager,
-            setEventHandler: &*handler,
-            andSelector: selector,
-            forEventClass: GURL,
-            andEventID: GURL
-        ];
-        // The event manager does not retain its handler.
-        std::mem::forget(handler);
+        let cls = make_class(
+            c"BPURLHandler",
+            &[],
+            &[(c"handleGetURL:withReplyEvent:", handle_get_url as *const c_void, c"v@:@@")],
+        );
+        let handler: *mut c_void = msg0(msg0::<*mut c_void>(cls, objc_sel(c"alloc")), objc_sel(c"init"));
+        let manager: *mut c_void = msg0(objc_cls(c"NSAppleEventManager"), objc_sel(c"sharedAppleEventManager"));
+        // The handler lives as long as the process; the manager does not retain it.
+        let _: () = msg4(
+            manager,
+            objc_sel(c"setEventHandler:andSelector:forEventClass:andEventID:"),
+            handler,
+            objc_sel(c"handleGetURL:withReplyEvent:"),
+            GURL,
+            GURL,
+        );
     }
 }
 
 pub fn run_agent() {
     unsafe {
-        let app: Retained<AnyObject> = msg_send![class(c"NSApplication"), sharedApplication];
+        let app: *mut c_void = msg0(objc_cls(c"NSApplication"), objc_sel(c"sharedApplication"));
         // Accessory: no Dock icon, no focus stealing.
-        let _: bool = msg_send![&*app, setActivationPolicy: 1isize];
+        let _: i8 = msg1(app, objc_sel(c"setActivationPolicy:"), 1isize);
         install_handler();
 
         std::thread::spawn(|| {
@@ -112,16 +108,18 @@ pub fn run_agent() {
             }
         });
 
-        let _: () = msg_send![&*app, run];
+        let _: () = msg0(app, objc_sel(c"run"));
     }
 }
 
 /// Floating level + activate, so the picker shows up on top with focus.
-pub fn float_window(nswindow: *mut std::ffi::c_void) {
+pub fn float_window(nswindow: *mut c_void) {
+    if nswindow.is_null() {
+        return;
+    }
     unsafe {
-        let Some(win) = (nswindow as *mut AnyObject).as_ref() else { return };
-        let _: () = msg_send![win, setLevel: 3isize];
-        let app: Retained<AnyObject> = msg_send![class(c"NSApplication"), sharedApplication];
-        let _: () = msg_send![&*app, activateIgnoringOtherApps: true];
+        let _: () = msg1(nswindow, objc_sel(c"setLevel:"), 3isize);
+        let app: *mut c_void = msg0(objc_cls(c"NSApplication"), objc_sel(c"sharedApplication"));
+        let _: () = msg1(app, objc_sel(c"activateIgnoringOtherApps:"), 1i8);
     }
 }

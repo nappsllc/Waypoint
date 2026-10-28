@@ -1,0 +1,12 @@
+BrowserProfiler — Copyright 2026 PowerNapps
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Its window and drawing kit (src/wind*.rs, src/ui/, src/uifb.rs, src/pixbuf.rs
+and the files beside them) comes from Rustshot
+(https://github.com/nappsllc/rustshot), Copyright 2026 PowerNapps, also
+Apache-2.0.
+
+It also includes third-party works (the Inter font, Lucide icons, Rust
+crates, and code derived from font-rs / ab_glyph_rasterizer) under their own
+licenses; see THIRD_PARTY_NOTICES.md.

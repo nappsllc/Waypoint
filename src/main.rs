@@ -1,14 +1,73 @@
 // No console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod anyhow;
 mod browsers;
 mod config;
+mod dirs;
+mod json;
 mod launch;
 #[cfg(target_os = "macos")]
 mod mac;
 mod platform;
+mod regex;
 mod router;
+mod views;
+#[cfg(windows)]
+mod win32;
+
+// The window and drawing kit, from Rustshot.
+// (It carries more than these windows use.)
+#[macro_use]
+#[allow(dead_code, unused_imports)]
+mod i18n;
+#[allow(dead_code, unused_imports)]
+mod objects;
+#[allow(dead_code, unused_imports)]
+mod anim;
+#[cfg(not(windows))]
+#[allow(dead_code, unused_imports)]
+mod capture;
+#[allow(dead_code, unused_imports)]
+mod chan;
+#[allow(dead_code, unused_imports)]
+mod clip;
+mod deflate;
+#[allow(dead_code, unused_imports)]
+mod fonts;
+#[allow(dead_code, unused_imports)]
+mod icon_path;
+#[cfg(target_os = "macos")]
+#[allow(dead_code, unused_imports)]
+mod macos_objc;
+#[allow(dead_code, unused_imports)]
+mod perf;
+#[allow(dead_code, unused_imports)]
+mod pixbuf;
+#[allow(dead_code, unused_imports)]
+mod pngfile;
+#[allow(dead_code, unused_imports)]
+mod raster;
+#[allow(dead_code, unused_imports)]
+mod scale;
+#[allow(dead_code, unused_imports)]
+mod sort;
+#[allow(dead_code, unused_imports)]
+mod style;
+#[allow(dead_code, unused_imports)]
+mod text;
+#[allow(dead_code, unused_imports)]
+mod theme;
+#[allow(dead_code, unused_imports)]
 mod ui;
+#[allow(dead_code, unused_imports)]
+mod uifb;
+#[allow(dead_code, unused_imports)]
+mod uisize;
+#[allow(dead_code, unused_imports)]
+mod uitext;
+#[allow(dead_code, unused_imports)]
+mod wind;
 
 const HELP: &str = "BrowserProfiler — open every link in the right browser and profile
 
@@ -26,14 +85,12 @@ pub fn route(url: &str, source: Option<&str>, force_picker: bool) -> Result<(), 
     let targets = browsers::detect(&cfg);
     let ids: Vec<String> = targets.iter().map(|t| t.id.clone()).collect();
     let d = router::decide(&cfg, &ids, &config::load_state(), url, source, config::now());
-    if !force_picker {
-        if let Some(t) = d.target.as_deref().and_then(|id| targets.iter().find(|t| t.id == id)) {
-            if launch::open(t, &d.url).is_ok() {
+    if !force_picker
+        && let Some(t) = d.target.as_deref().and_then(|id| targets.iter().find(|t| t.id == id))
+            && launch::open(t, &d.url).is_ok() {
                 config::remember_last(&t.id, source);
                 return Ok(());
             }
-        }
-    }
     Err(d.url)
 }
 
@@ -72,14 +129,14 @@ fn main() {
     if flag("--settings") {
         #[cfg(target_os = "macos")]
         mac::install_handler();
-        ui::run_settings();
+        views::run_settings();
         return;
     }
     if let Some(raw) = value("--pick") {
         let Some(url) = router::normalize_input(&raw) else { std::process::exit(2) };
         #[cfg(target_os = "macos")]
         mac::install_handler();
-        ui::run_picker(url, value("--source"));
+        views::run_picker(url, value("--source"));
         return;
     }
 
@@ -93,12 +150,12 @@ fn main() {
             let source = platform::source_app();
             // Fast path: a rule matched and the browser is starting; no window at all.
             if let Err(url) = route(&url, source.as_deref(), platform::force_picker()) {
-                ui::run_picker(url, source);
+                views::run_picker(url, source);
             }
         }
         #[cfg(target_os = "macos")]
         None => mac::run_agent(),
         #[cfg(not(target_os = "macos"))]
-        None => ui::run_settings(),
+        None => views::run_settings(),
     }
 }
