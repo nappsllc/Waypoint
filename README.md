@@ -45,10 +45,10 @@ exits.
 
 | | Windows 11 x64 | Linux x86_64 |
 |---|---|---|
-| Program size | **0.75 MB**, one exe | 1.1 MB, one file |
+| Program size | **0.83 MB**, one exe | 1.3 MB, one file |
 | Memory while idle | **0 MB**: not running | **0 MB** |
-| Picker open | 6.1 MB private | 3.1 MB private (7.6 MB resident) |
-| Settings open | | 4.2 MB private (8.5 MB resident) |
+| Picker open | 5.2 MB private | 3.1 MB private (7.6 MB resident) |
+| Settings open | 6.1 MB private | 4.2 MB private (8.5 MB resident) |
 | Optional tray icon | | about 4 MB resident |
 
 Measured on release builds.
