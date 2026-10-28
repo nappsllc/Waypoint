@@ -642,10 +642,6 @@ impl Settings {
 
         self.updates(ui, tok);
 
-        sec(ui, tok, "Profiles");
-        note(ui, tok, "Turn a profile off to leave it out of the picker. Rules can still send links to it.");
-        self.profile_switches(ui, tok, "gen");
-
         sec(ui, tok, "Links");
         srow(ui, tok, "Unwrap tracking links", Some("Outlook Safe Links and Google, Facebook, YouTube and Slack redirects open as the real link."), |ui| {
             ui.switch("unwrap", &mut self.cfg.unwrap_links, tok);
@@ -859,12 +855,6 @@ impl Settings {
             apps.retain(|a| !a.eq_ignore_ascii_case(crate::platform::APP_NAME));
             self.modal = Some(AppPicker { apps, search: TextState::default(), top: 0 });
             self.focus_next = Some("app_search".into());
-        }
-    }
-
-    fn profile_switches(&mut self, ui: &mut Ui, tok: &Tok, id: &str) {
-        if let Some(i) = profile_rows(ui, tok, &mut self.pics, &self.targets, id) {
-            set_hidden(&mut self.cfg, &mut self.targets[i], None);
         }
     }
 
