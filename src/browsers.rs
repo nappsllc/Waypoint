@@ -77,12 +77,12 @@ pub fn detect(cfg: &Config) -> Vec<Target> {
             }
             Kind::Firefox => {
                 if let Some(dir) = spec.data.iter().find(|d| d.join("profiles.ini").exists()) {
-                    for name in firefox_profiles(dir) {
+                    for (name, label) in firefox_profiles(dir) {
                         out.push(Target {
                             id: format!("{}:{}", spec.id, name),
                             browser: spec.name.into(),
                             color: hash_color(&name),
-                            profile: Some(firefox_label(&name)),
+                            profile: Some(label),
                             email: None,
                             hidden: false,
                             launch: launch(vec!["-P".into(), name]),
@@ -228,28 +228,45 @@ fn chromium_profiles(data: &Path) -> Vec<ChromiumProfile> {
     list
 }
 
-fn firefox_profiles(data: &Path) -> Vec<String> {
+/// Profile names in profiles.ini order, each with its label: "Default"
+/// for the one Firefox opens by itself, the name for the rest.
+fn firefox_profiles(data: &Path) -> Vec<(String, String)> {
     let Ok(text) = std::fs::read_to_string(data.join("profiles.ini")) else { return vec![] };
-    let mut names = Vec::new();
-    let mut in_profile = false;
+    // (name, path, Default=1)
+    let mut profiles: Vec<(String, String, bool)> = Vec::new();
+    let mut install_defaults = Vec::new();
+    let (mut in_profile, mut in_install) = (false, false);
     for line in text.lines() {
         let line = line.trim();
         if line.starts_with('[') {
             in_profile = line.starts_with("[Profile");
-        } else if in_profile
-            && let Some(name) = line.strip_prefix("Name=") {
-                names.push(name.to_string());
+            in_install = line.starts_with("[Install");
+            if in_profile {
+                profiles.push(Default::default());
             }
+        } else if let Some((key, value)) = line.split_once('=') {
+            if in_install && key == "Default" {
+                install_defaults.push(value.to_string());
+            } else if in_profile && let Some(p) = profiles.last_mut() {
+                match key {
+                    "Name" => p.0 = value.to_string(),
+                    "Path" => p.1 = value.to_string(),
+                    "Default" => p.2 = value == "1",
+                    _ => {}
+                }
+            }
+        }
     }
-    names
-}
-
-/// Firefox names its first profiles "default" and "default-release".
-fn firefox_label(name: &str) -> String {
-    match name {
-        "default" | "default-release" | "default-esr" => "Default".into(),
-        _ => name.into(),
-    }
+    // Since Firefox 67 each install picks its own default ([Install...]);
+    // older files mark one profile Default=1.
+    let is_default = |p: &(String, String, bool)| {
+        if install_defaults.is_empty() { p.2 } else { install_defaults.contains(&p.1) }
+    };
+    profiles
+        .iter()
+        .filter(|p| !p.0.is_empty())
+        .map(|p| (p.0.clone(), if is_default(p) { "Default".into() } else { p.0.clone() }))
+        .collect()
 }
 
 fn hash_color(s: &str) -> String {
@@ -532,7 +549,14 @@ mod tests {
         assert_eq!(p[1].color.as_deref(), Some("#0060ff"));
 
         std::fs::write(dir.join("profiles.ini"), "[General]\nStartWithLastProfile=1\n[Profile1]\nName=dev\nPath=x\n[Profile0]\nName=default-release\n[Install123]\nDefault=x\n").unwrap();
-        assert_eq!(firefox_profiles(&dir), vec!["dev", "default-release"]);
+        let pairs = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        assert_eq!(firefox_profiles(&dir), pairs(&[("dev", "Default"), ("default-release", "default-release")]));
+        // Store Firefox on Krot: an old "default" next to the install's "default-release".
+        std::fs::write(dir.join("profiles.ini"), "[Install368329B7A5AE0CE7]\nDefault=Profiles/g.default-release\nLocked=1\n\n[Profile1]\nName=default\nIsRelative=1\nPath=Profiles/f.default\nDefault=1\n\n[Profile0]\nName=default-release\nIsRelative=1\nPath=Profiles/g.default-release\n").unwrap();
+        assert_eq!(firefox_profiles(&dir), pairs(&[("default", "default"), ("default-release", "Default")]));
+        // No [Install] section: Default=1 decides.
+        std::fs::write(dir.join("profiles.ini"), "[Profile0]\nName=default\nPath=a\nDefault=1\n[Profile1]\nName=work\nPath=b\n").unwrap();
+        assert_eq!(firefox_profiles(&dir), pairs(&[("default", "Default"), ("work", "work")]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

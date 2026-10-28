@@ -418,6 +418,8 @@ fn files_parse_like_the_build() {
 
 /// A language's file comes from this version's release, checked against
 /// the size and SHA-256 the build saw, and is kept for next time.
+/// (The fake curl is a shell script, as in the update tests.)
+#[cfg(target_os = "linux")]
 #[test]
 fn files_download_and_check() {
     let _g = crate::testenv::lock();

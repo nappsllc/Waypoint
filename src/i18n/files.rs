@@ -110,6 +110,7 @@ fn matches(bytes: &[u8], size: usize, sha256: &str) -> bool {
 
 /// Language `tag`'s file, if it is in the cache and is the one build.rs
 /// saw (any other is ignored, and downloaded again).
+#[cfg_attr(all(test, not(target_os = "linux")), allow(dead_code))]
 pub fn cached(tag: &str, size: usize, sha256: &str) -> Option<String> {
     let bytes = std::fs::read(cache_path(tag)).ok()?;
     if !matches(&bytes, size, sha256) {
