@@ -338,7 +338,7 @@ cargo build --release
 
 ## More cool apps?
 
-Check out [powernapps.net](https://powernapps.net/?utm_source=waypoint&utm_medium=readme&utm_campaign=more_apps).
+Check out [powernapps.net](https://powernapps.net/r/waypoint).
 Also by me: [Rustshot](https://github.com/nappsllc/rustshot), tiny
 screenshots, editing and video capture.
 
