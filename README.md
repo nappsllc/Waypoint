@@ -43,16 +43,15 @@ all until you click a link.** The OS starts it for the link. Waypoint
 either opens the link right away by your rules or shows the picker, then
 exits.
 
-| | Linux x86_64 (measured) |
-|---|---|
-| Program size | 1.1 MB, one file |
-| Memory while idle | **0 MB**: not running |
-| Picker open | 7.6 MB resident, 3.1 MB of it private |
-| Settings open | 8.5 MB resident, 4.2 MB private |
-| Optional tray icon | about 4 MB |
+| | Windows 11 x64 | Linux x86_64 |
+|---|---|---|
+| Program size | **0.75 MB**, one exe | 1.1 MB, one file |
+| Memory while idle | **0 MB**: not running | **0 MB** |
+| Picker open | 6.1 MB private | 3.1 MB private (7.6 MB resident) |
+| Settings open | | 4.2 MB private (8.5 MB resident) |
+| Optional tray icon | | about 4 MB resident |
 
-On Windows an earlier build measured 642 KB for the exe and 4.7 MB of
-private memory with the picker open.
+Measured on release builds.
 
 ## What it does
 
