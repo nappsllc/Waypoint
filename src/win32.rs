@@ -118,7 +118,7 @@ pub mod reg {
             if kind != REG_SZ && kind != REG_EXPAND_SZ {
                 return Err(io::ErrorKind::InvalidData.into());
             }
-            let w: Vec<u16> = data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+            let w: Vec<u16> = data.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
             Ok(String::from_utf16_lossy(&w))
         }
     }

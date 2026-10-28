@@ -347,7 +347,7 @@ mod tests {
         for n in [16, 22, 32, 48, 64] {
             let px = tray_icon_rgba(n, false);
             assert_eq!(px.len(), (n * n * 4) as usize);
-            assert!(px.chunks_exact(4).any(|p| p[3] > 200), "{n}px icon is empty");
+            assert!(px.as_chunks::<4>().0.iter().any(|p| p[3] > 200), "{n}px icon is empty");
         }
     }
 

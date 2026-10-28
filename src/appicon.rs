@@ -201,8 +201,8 @@ mod win {
                 return None;
             }
             // Old icons carry no alpha: opaque then.
-            let no_alpha = bgra.chunks_exact(4).all(|p| p[3] == 0);
-            for p in bgra.chunks_exact_mut(4) {
+            let no_alpha = bgra.as_chunks::<4>().0.iter().all(|p| p[3] == 0);
+            for p in bgra.as_chunks_mut::<4>().0 {
                 p.swap(0, 2);
                 if no_alpha {
                     p[3] = 255;
@@ -271,7 +271,7 @@ mod mac {
             }
             CGContextDrawImage(ctx, Rect { x: 0.0, y: 0.0, w: px as f64, h: px as f64 }, cg);
             CGContextRelease(ctx);
-            for p in rgba.chunks_exact_mut(4) {
+            for p in rgba.as_chunks_mut::<4>().0 {
                 let a = p[3] as u32;
                 if a > 0 && a < 255 {
                     for c in &mut p[..3] {
