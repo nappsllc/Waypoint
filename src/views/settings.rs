@@ -36,7 +36,8 @@ const TRAY_HELP: &str = "An icon in the menu bar from login on, for Settings and
 const TRAY_HELP: &str = "An icon in the panel from login on, for Settings and links on the clipboard. Needs a tray (on GNOME, the AppIndicator extension). Off, Waypoint only runs while a window is open.";
 const SIZES: [(&str, &str); 3] = [("small", "Small"), ("medium", "Medium"), ("large", "Large")];
 const ORDERS: [(&str, &str); 2] = [("browser", "By browser"), ("name", "A\u{2013}Z")];
-const MINUTES: [(u64, &str); 4] = [(1, "1 min"), (5, "5 min"), (15, "15 min"), (60, "1 hour")];
+/// A rule's sign-in follow, in minutes.
+const FOLLOWS: [(u64, &str); 5] = [(0, "Off"), (1, "1 min"), (5, "5 min"), (15, "15 min"), (60, "1 hour")];
 const THEMES: [(&str, &str); 3] = [("system", "System"), ("light", "Light"), ("dark", "Dark")];
 
 /// Where an update stands (shared with its worker thread).
@@ -74,6 +75,8 @@ struct Settings {
     th: Theme,
     is_default: bool,
     checked_default: Instant,
+    /// A sign-in follow or recording is shown: repaint each second.
+    live: Option<Instant>,
     /// A line in the footer: (text, is an error, when).
     status: Option<(String, bool, Instant)>,
     modal: Option<AppPicker>,
@@ -104,6 +107,7 @@ impl Settings {
             fields: HashMap::new(),
             is_default: crate::platform::is_default(),
             checked_default: Instant::now(),
+            live: None,
             status: None,
             modal: None,
             try_url: TextState::new("https://"),
@@ -393,6 +397,10 @@ impl Page for Settings {
             again |= d != self.is_default;
             self.is_default = d;
         }
+        if self.live.is_some_and(|t| t.elapsed() >= Duration::from_secs(1)) {
+            self.live = None;
+            again = true;
+        }
         if self.status.as_ref().is_some_and(|s| s.2.elapsed() >= Duration::from_secs(6)) {
             self.status = None;
             again = true;
@@ -642,21 +650,9 @@ impl Settings {
         srow(ui, tok, "Unwrap tracking links", Some("Outlook Safe Links and Google, Facebook, YouTube and Slack redirects open as the real link."), |ui| {
             ui.switch("unwrap", &mut self.cfg.unwrap_links, tok);
         });
-        srow(ui, tok, "Keep sign-ins in one profile", Some("A login page or localhost callback opened by the same app goes to the profile used just before it."), |ui| {
-            ui.switch("follow", &mut self.cfg.follow_login, tok);
-        });
-        let mut m = MINUTES.iter().position(|(v, _)| *v == self.cfg.follow_minutes).unwrap_or(1);
-        let on = ui.enabled;
-        ui.enabled = on && self.cfg.follow_login;
-        srow(ui, tok, "Follow a sign-in for", None, |ui| {
-            let labels: Vec<&str> = MINUTES.iter().map(|(_, l)| *l).collect();
-            ui.seg("follow_minutes", &labels, &mut m, tok);
-        });
-        ui.enabled = on;
-        self.cfg.follow_minutes = MINUTES[m.min(MINUTES.len() - 1)].0;
 
         sec(ui, tok, "Login sites");
-        note(ui, tok, "Pages that count as a sign-in step. Use * for any part, like *.okta.com or github.com/login*.");
+        note(ui, tok, "Pages that count as a sign-in step, for rules that keep their sign-ins (set on each rule). Use * for any part, like *.okta.com or github.com/login*.");
         let mut gone = None;
         let mut hosts = std::mem::take(&mut self.cfg.login_hosts);
         for (i, host) in hosts.iter_mut().enumerate() {
@@ -799,6 +795,12 @@ impl Settings {
         let mut gone = None;
         let mut any = false;
         let labels: Vec<&str> = RuleKind::ALL.iter().map(|k| k.label()).collect();
+        // The follow running now (its rule and the seconds left), and the
+        // sign-in being recorded.
+        let now = config::now();
+        let st = config::load_state();
+        let following = st.last.as_ref().filter(|l| l.follow_left(now) > 0).and_then(|l| Some((l.rule.clone()?, l.follow_left(now))));
+        let mut act = None;
         for (i, r) in rules.iter_mut().enumerate() {
             if r.target != t.id {
                 continue;
@@ -823,9 +825,81 @@ impl Settings {
                 ui.text_at(11.0, "Not a valid regular expression", ui.px(b.x + 220.0), ui.px(y + 6.0), tok.er, false);
                 ui.space(16.0);
             }
+            // Its sign-in follow: how it ends, the time left while one runs,
+            // and recording one.
+            let key = r.key();
+            let left = following.as_ref().filter(|(k, _)| *k == key).map(|(_, s)| *s);
+            let rec = st.recording.as_ref().filter(|x| x.rule == key);
+            let ends = r.ends.trim();
+            let help = if let Some(x) = rec {
+                let seen = if x.hosts.is_empty() { "nothing yet".to_string() } else { x.hosts.join(" \u{2192} ") };
+                format!("Recording: sign in from the app now, then press End. Seen: {seen}.")
+            } else if let Some(s) = left {
+                let until = if ends.is_empty() { String::new() } else { format!(" or until {ends}") };
+                format!("Following now: {} left{until}.", mins(s))
+            } else if r.follow == 0 {
+                "Off: only links that match the rule open here.".into()
+            } else if !ends.is_empty() {
+                format!("The app's next links open here until {ends}, for at most {} min.", r.follow)
+            } else {
+                format!("Sign-in sites the app opens next come here for {} min. Record a sign-in to learn where it ends.", r.follow)
+            };
+            if rec.is_some() || left.is_some() {
+                self.live.get_or_insert_with(Instant::now);
+            }
+            // (A hand-set value shows as the nearest choice until changed.)
+            let mut f = FOLLOWS.iter().rposition(|(v, _)| *v <= r.follow).unwrap_or(0);
+            let mut changed = false;
+            srow(ui, tok, "Keep its sign-ins here", Some(&help), |ui| {
+                if rec.is_some() {
+                    if ui.cbutton(&format!("rule_end{i}"), "End", Some("check"), true, tok) {
+                        act = Some((i, Act::End));
+                    }
+                } else if left.is_some() {
+                    if ui.cbutton(&format!("rule_stop{i}"), "Stop", None, false, tok) {
+                        act = Some((i, Act::Stop));
+                    }
+                } else if ui.cbutton(&format!("rule_rec{i}"), "Record", Some("circle"), false, tok) {
+                    act = Some((i, Act::Record));
+                }
+                let labels: Vec<&str> = FOLLOWS.iter().map(|(_, l)| *l).collect();
+                changed = ui.width(100.0).dropdown(&format!("rule_follow{i}"), &labels, &mut f);
+            });
+            if changed {
+                r.follow = FOLLOWS[f.min(FOLLOWS.len() - 1)].0;
+            }
+            ui.space(6.0);
         }
         if !any {
             note(ui, tok, "No rules yet. Add one here, or with Add rule in the picker.");
+        }
+        if let Some((i, a)) = act {
+            let mut st = config::load_state();
+            match a {
+                Act::Record => {
+                    let r = &mut rules[i];
+                    if r.follow == 0 {
+                        r.follow = config::FOLLOW_DEFAULT;
+                    }
+                    st.recording = Some(config::Recording { rule: r.key(), hosts: vec![] });
+                    self.say("Recording: sign in from the app now", false);
+                }
+                Act::End => {
+                    // The last link seen is where this sign-in ends.
+                    if let Some(host) = st.recording.take().and_then(|x| x.hosts.last().cloned()) {
+                        rules[i].ends = host;
+                    }
+                    if let Some(l) = st.last.as_mut() {
+                        l.follow = 0;
+                    }
+                }
+                Act::Stop => {
+                    if let Some(l) = st.last.as_mut() {
+                        l.follow = 0;
+                    }
+                }
+            }
+            let _ = config::save_state(&st);
         }
         let (mut add, mut pick) = (false, false);
         hrow(ui, |ui| {
@@ -833,7 +907,7 @@ impl Settings {
             pick = ui.cbutton("app_pick", "Pick a running app\u{2026}", Some("window"), false, tok);
         });
         if add {
-            rules.push(Rule { kind: RuleKind::Domain, pattern: String::new(), target: t.id.clone(), enabled: true });
+            rules.push(Rule::new(RuleKind::Domain, String::new(), t.id.clone()));
             self.focus_next = Some(format!("rule{}", rules.len() - 1));
         }
         if let Some(i) = gone {
@@ -930,7 +1004,7 @@ impl Settings {
                 let name = crate::router::app_name(&app);
                 let id = t.id.clone();
                 self.cfg.rules.retain(|r| !(r.kind == RuleKind::Source && r.pattern.eq_ignore_ascii_case(&name)));
-                self.cfg.rules.push(Rule { kind: RuleKind::Source, pattern: name, target: id, enabled: true });
+                self.cfg.rules.push(Rule::new(RuleKind::Source, name, id));
                 self.fields.retain(|k, _| !k.starts_with("rule"));
             }
         }
@@ -949,4 +1023,17 @@ pub fn run() {
         }
     }
     run_page(&mut s, "Waypoint", W, H, false, None);
+}
+
+/// "3 min" or "45 s".
+fn mins(secs: u64) -> String {
+    if secs >= 60 { format!("{} min", secs.div_ceil(60)) } else { format!("{secs} s") }
+}
+
+/// A button on a rule's sign-in row.
+#[derive(Clone, Copy)]
+enum Act {
+    Record,
+    End,
+    Stop,
 }

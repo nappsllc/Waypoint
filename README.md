@@ -64,9 +64,9 @@ Measured on release builds.
   keyboard, and resize the window.
 - **Add a rule on the spot.** *Add rule…* in the picker builds one from
   the link you're opening.
-- **Sign-ins stay together.** When an app starts a login (Kiro: kiro.dev →
-  Microsoft → AWS → a `localhost` callback), the whole chain stays in the
-  profile you picked.
+- **Sign-ins stay together.** A rule can keep the app's whole login
+  (Kiro: kiro.dev → AWS → Microsoft) in its profile. Record it once and
+  Waypoint knows where it ends.
 - **Clean links.** Outlook Safe Links and Google, Facebook, YouTube and
   Slack redirects are unwrapped first.
 - **Nice to look at.** Light and dark follow your system, with the Inter
@@ -166,8 +166,8 @@ Rules are checked in this order:
 3. **App rules**: the app the link was clicked in. On Windows that's the
    foreground window, on macOS the sender of the Apple Event, and on
    Linux the parent process.
-4. **Sign-in follow**: a login page or `localhost` callback from the same
-   app within a few minutes goes to the profile used just before.
+4. **Sign-in follow**: right after a rule with *Keep its sign-ins here*
+   opens a link, the same app's next sign-in links go to that profile too.
 5. The profile set for *when no rule matches*, if any.
 6. Otherwise, the picker.
 
@@ -179,17 +179,26 @@ values and signatures stay intact. It accepts only `http`, `https` and
 
 ### Logins that hop between apps
 
-Kiro sends you through a chain of sign-in pages (kiro.dev, Microsoft,
-AWS, then a `localhost` callback). Waypoint keeps the whole chain in one
-profile:
+Kiro signs in through more than one link: it opens kiro.dev, then AWS's
+sign-in page (which goes on to Microsoft inside the browser). Waypoint
+keeps the whole chain in one profile:
 
-1. Make an *App is* rule for the app (for example `kiro`), or just pick
-   the profile in the picker the first time.
-2. Leave *Keep sign-ins in one profile* on (Settings → General → Links).
-   Any login page or `localhost` callback the same app opens in the next
-   few minutes goes to the same profile.
-3. Add your company's sign-in hosts under *Login sites* if they aren't
-   there yet (for example `login.microsoftonline.com`).
+1. Make an *App is* rule for the app (for example `kiro`) that opens the
+   profile you sign in with. App rules come with *Keep its sign-ins here*
+   set to 5 minutes.
+2. Press *Record* on the rule (Settings → the profile), sign in from the
+   app, and press *End*. The row lists each link as it comes in; the last
+   one is where this sign-in ends.
+3. From then on, after the rule opens the app's first link, the links that
+   app (or the browser you're signing in with) hands over next go to the
+   same profile, and the follow stops the moment the end link opens, or
+   when the time is up.
+
+Without a recording, only *Login sites* (Microsoft, Okta, AWS, Google and
+so on) and `localhost` links follow, for the rule's minutes. While a follow
+runs, its rule shows the time left and a *Stop* button. A profile you pick
+by hand in the picker starts no follow; the picker just opens with that
+profile selected next time.
 
 You don't need a proxy, and nothing is intercepted. It's just routing.
 
@@ -292,10 +301,9 @@ Everything is in one file, saved as you change it:
   "rules": [
     { "kind": "domain", "pattern": "atlassian.net", "target": "chrome:Profile 1", "enabled": true },
     { "kind": "startsWith", "pattern": "github.com/acme", "target": "chrome:Profile 2", "enabled": true },
-    { "kind": "source", "pattern": "kiro", "target": "chrome:Profile 1", "enabled": true }
+    { "kind": "source", "pattern": "kiro", "target": "chrome:Profile 1", "enabled": true,
+      "follow": 5, "endsAt": "oidc.us-east-2.amazonaws.com" }
   ],
-  "followLogin": true,
-  "followMinutes": 5,
   "unwrapLinks": true,
   "pickerSize": "medium",
   "pickerGroup": "browser",
@@ -312,6 +320,9 @@ Rule kinds:
 - `wildcard`: `*` and `?` over the URL.
 - `regex`: case-insensitive.
 - `source`: the app's name, `*` allowed.
+
+Each rule can also have `follow` (minutes its sign-ins follow it; 0 is
+off) and `endsAt` (the host whose link ends a follow, set by *Record*).
 
 ## Privacy
 

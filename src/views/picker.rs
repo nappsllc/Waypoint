@@ -209,7 +209,7 @@ impl Picker {
         let Some(target) = self.targets.get(t).cloned() else { return };
         match crate::launch::open(&target, &self.url) {
             Ok(()) => {
-                config::remember_last(&target.id, self.source.as_deref());
+                config::remember_last(&target.id, self.source.as_deref(), 0, None);
                 self.chosen = Some(t);
             }
             Err(e) => self.error = Some(e),
@@ -619,12 +619,11 @@ impl Picker {
         let Some(sh) = self.sheet.as_mut() else { return };
         sh.pattern = st;
         let kind = RuleKind::ALL[sh.kind];
-        let rule = Rule {
+        let rule = Rule::new(
             kind,
-            pattern: sh.pattern.text.trim().to_string(),
-            target: self.targets.get(sh.target).map(|t| t.id.clone()).unwrap_or_default(),
-            enabled: true,
-        };
+            sh.pattern.text.trim().to_string(),
+            self.targets.get(sh.target).map(|t| t.id.clone()).unwrap_or_default(),
+        );
         // Does it match this link?
         let y3 = y2 + CTL + 16.0;
         let bad_regex = kind == RuleKind::Regex && crate::regex::Regex::new(&rule.pattern).is_err();
