@@ -3,7 +3,7 @@
 #[allow(unused_imports)]
 use std::path::{Path, PathBuf};
 
-pub const APP_NAME: &str = "BrowserProfiler";
+pub const APP_NAME: &str = "Waypoint";
 
 /// Best-effort name of the app the link came from (e.g. "Kiro", "Slack").
 #[cfg(windows)]
@@ -63,7 +63,7 @@ pub fn source_app() -> Option<String> {
     const SKIP: &[&str] = &[
         "sh", "bash", "dash", "zsh", "fish", "env", "xdg-open", "gio", "gio-launch-desktop", "kde-open",
         "kde-open5", "kioclient", "kioclient5", "exo-open", "gvfs-open", "gnome-open", "sensible-browser",
-        "x-www-browser", "flatpak-spawn", "browserprofiler",
+        "x-www-browser", "flatpak-spawn", "waypoint",
     ];
     let mut pid = std::process::id();
     for _ in 0..12 {
@@ -146,7 +146,7 @@ pub fn open_in_editor(p: &Path) {
 /// Names of apps running right now, for the "links from app" picker.
 pub fn running_apps() -> Vec<String> {
     let mut names = running_apps_raw();
-    names.retain(|n| !n.is_empty() && !n.eq_ignore_ascii_case(APP_NAME) && n != "browserprofiler");
+    names.retain(|n| !n.is_empty() && !n.eq_ignore_ascii_case(APP_NAME) && n != "waypoint");
     names.sort_by_key(|n| n.to_lowercase());
     names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
     names
@@ -261,9 +261,9 @@ pub fn bring_to_front(_window: u64) {}
 // ---------------------------------------------------------------- Windows
 
 #[cfg(windows)]
-const PROG_ID: &str = "BrowserProfilerURL";
+const PROG_ID: &str = "WaypointURL";
 #[cfg(windows)]
-const HTML_PROG_ID: &str = "BrowserProfilerHTML";
+const HTML_PROG_ID: &str = "WaypointHTML";
 
 #[cfg(windows)]
 pub fn register() -> Result<String, String> {
@@ -275,7 +275,7 @@ pub fn register() -> Result<String, String> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let e = |e: std::io::Error| e.to_string();
 
-    for (prog, desc) in [(PROG_ID, "BrowserProfiler URL"), (HTML_PROG_ID, "BrowserProfiler HTML document")] {
+    for (prog, desc) in [(PROG_ID, "Waypoint URL"), (HTML_PROG_ID, "Waypoint HTML document")] {
         let (k, _) = hkcu.create_subkey(format!(r"Software\Classes\{prog}")).map_err(e)?;
         k.set_value("", &desc).map_err(e)?;
         if prog == PROG_ID {
@@ -287,9 +287,9 @@ pub fn register() -> Result<String, String> {
         c.set_value("", &open_cmd).map_err(e)?;
     }
 
-    // browserprofiler:<url>, for the bookmarklet and extensions.
+    // waypoint:<url>, for the bookmarklet and extensions.
     let (k, _) = hkcu.create_subkey(format!(r"Software\Classes\{}", crate::router::OWN_SCHEME)).map_err(e)?;
-    k.set_value("", &"URL:BrowserProfiler").map_err(e)?;
+    k.set_value("", &"URL:Waypoint").map_err(e)?;
     k.set_value("URL Protocol", &"").map_err(e)?;
     let (i, _) = k.create_subkey("DefaultIcon").map_err(e)?;
     i.set_value("", &icon).map_err(e)?;
@@ -321,7 +321,7 @@ pub fn register() -> Result<String, String> {
     notify_assoc_changed();
     // Windows only lets the user pick the default browser, so open the page for it.
     open_uri(&format!("ms-settings:defaultapps?registeredAppUser={APP_NAME}"));
-    Ok("Registered. In the Settings page that opened, click \u{201c}Set default\u{201d} for BrowserProfiler.".into())
+    Ok("Registered. In the Settings page that opened, click \u{201c}Set default\u{201d} for Waypoint.".into())
 }
 
 #[cfg(windows)]
@@ -404,18 +404,18 @@ mod ls {
 }
 
 #[cfg(target_os = "macos")]
-const BUNDLE_ID: &str = "dev.browserprofiler.app";
+const BUNDLE_ID: &str = "com.powernapps.waypoint";
 
 #[cfg(target_os = "macos")]
 pub fn register() -> Result<String, String> {
     for s in ["http", "https"] {
         let rc = ls::set(s, BUNDLE_ID);
         if rc != 0 {
-            return Err(format!("macOS refused ({rc}). Move BrowserProfiler.app to Applications and try again."));
+            return Err(format!("macOS refused ({rc}). Move Waypoint.app to Applications and try again."));
         }
     }
     let _ = ls::set(crate::router::OWN_SCHEME, BUNDLE_ID);
-    Ok("Confirm \u{201c}Use BrowserProfiler\u{201d} in the dialog macOS shows.".into())
+    Ok("Confirm \u{201c}Use Waypoint\u{201d} in the dialog macOS shows.".into())
 }
 
 #[cfg(target_os = "macos")]
@@ -433,7 +433,7 @@ pub fn is_default() -> bool {
 // ---------------------------------------------------------------- Linux
 
 #[cfg(all(unix, not(target_os = "macos")))]
-const DESKTOP_ID: &str = "browserprofiler.desktop";
+const DESKTOP_ID: &str = "waypoint.desktop";
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn desktop_path() -> PathBuf {
@@ -460,7 +460,7 @@ pub fn register() -> Result<String, String> {
         "[Desktop Entry]\nType=Application\nName={APP_NAME}\nGenericName=Web Browser\n\
          Comment=Open every link in the right browser and profile\nExec=\"{exe}\" %u\nIcon=web-browser\n\
          Terminal=false\nStartupNotify=false\nCategories=Network;WebBrowser;\n\
-         MimeType=x-scheme-handler/http;x-scheme-handler/https;x-scheme-handler/browserprofiler;text/html;application/xhtml+xml;\n"
+         MimeType=x-scheme-handler/http;x-scheme-handler/https;x-scheme-handler/waypoint;text/html;application/xhtml+xml;\n"
     );
     let path = desktop_path();
     if let Some(dir) = path.parent() {
@@ -476,14 +476,14 @@ pub fn register() -> Result<String, String> {
         let _ = crate::config::save_state(&st);
     }
     let ok = run("xdg-settings", &["set", "default-web-browser", DESKTOP_ID]).is_some();
-    let _ = run("xdg-mime", &["default", DESKTOP_ID, "x-scheme-handler/browserprofiler"]);
+    let _ = run("xdg-mime", &["default", DESKTOP_ID, "x-scheme-handler/waypoint"]);
     for mime in ["x-scheme-handler/http", "x-scheme-handler/https", "text/html"] {
         let _ = run("xdg-mime", &["default", DESKTOP_ID, mime]);
     }
     if ok || is_default() {
-        Ok("BrowserProfiler is now the default browser.".into())
+        Ok("Waypoint is now the default browser.".into())
     } else {
-        Err("Could not set the default (is xdg-utils installed?). Pick BrowserProfiler in your desktop's Default Applications.".into())
+        Err("Could not set the default (is xdg-utils installed?). Pick Waypoint in your desktop's Default Applications.".into())
     }
 }
 

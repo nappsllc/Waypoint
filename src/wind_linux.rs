@@ -800,7 +800,7 @@ mod window {
 
     const XA_STRING: c_ulong = 31;
     /// `WM_CLASS`: instance then class, each NUL-terminated.
-    const WM_CLASS: &[u8] = b"browserprofiler\0BrowserProfiler\0";
+    const WM_CLASS: &[u8] = b"waypoint\0Waypoint\0";
 
     /// `_GTK_THEME_VARIANT` ("dark" / "light"): Mutter, KWin (Breeze) and
     /// other GTK-aware window managers draw the title bar to match.

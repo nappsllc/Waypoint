@@ -1,5 +1,5 @@
 // Bakes the UI font (Inter subset) into static tables, and embeds the app
-// icon (resource ID 1) and version info into browserprofiler.exe. The icon is
+// icon (resource ID 1) and version info into waypoint.exe. The icon is
 // Windows MSVC targets only and never fails the build (a missing rc.exe just
 // means no icon). Adapted from Rustshot's build script.
 #[path = "src/deflate.rs"]
@@ -22,7 +22,7 @@ fn main() {
         return;
     }
     if let Err(e) = embed() {
-        println!("cargo:warning=browserprofiler: not embedding icon/version info: {e}");
+        println!("cargo:warning=waypoint: not embedding icon/version info: {e}");
     }
 }
 
@@ -56,13 +56,13 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "CompanyName", "BrowserProfiler"
-      VALUE "FileDescription", "BrowserProfiler"
+      VALUE "CompanyName", "Waypoint"
+      VALUE "FileDescription", "Waypoint"
       VALUE "FileVersion", "{ver}"
-      VALUE "InternalName", "browserprofiler"
+      VALUE "InternalName", "waypoint"
       VALUE "LegalCopyright", "MIT License"
-      VALUE "OriginalFilename", "browserprofiler.exe"
-      VALUE "ProductName", "BrowserProfiler"
+      VALUE "OriginalFilename", "waypoint.exe"
+      VALUE "ProductName", "Waypoint"
       VALUE "ProductVersion", "{ver}"
     END
   END
@@ -73,8 +73,8 @@ BEGIN
 END
 "#
     );
-    let rc_path = out_dir.join("browserprofiler.rc");
-    let res_path = out_dir.join("browserprofiler.res");
+    let rc_path = out_dir.join("waypoint.rc");
+    let res_path = out_dir.join("waypoint.res");
     fs::write(&rc_path, rc_src).map_err(|e| e.to_string())?;
     let out = Command::new(&rc)
         .args(["/nologo", "/fo"])

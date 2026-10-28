@@ -45,16 +45,16 @@ jobs:
         run: |
           mkdir -p dist
           case "${{ matrix.target }}" in
-            *windows*) cp target/${{ matrix.target }}/release/browserprofiler.exe dist/BrowserProfiler.exe ;;
+            *windows*) cp target/${{ matrix.target }}/release/waypoint.exe dist/Waypoint.exe ;;
             *apple*)
-              packaging/macos/bundle.sh target/${{ matrix.target }}/release/browserprofiler dist
-              (cd dist && zip -qry BrowserProfiler-${{ matrix.target }}.zip BrowserProfiler.app && rm -rf BrowserProfiler.app) ;;
-            *) cp target/${{ matrix.target }}/release/browserprofiler dist/browserprofiler-linux-x86_64 ;;
+              packaging/macos/bundle.sh target/${{ matrix.target }}/release/waypoint dist
+              (cd dist && zip -qry Waypoint-${{ matrix.target }}.zip Waypoint.app && rm -rf Waypoint.app) ;;
+            *) cp target/${{ matrix.target }}/release/waypoint dist/waypoint-linux-x86_64 ;;
           esac
           ls -l dist
       - uses: actions/upload-artifact@v4
         with:
-          name: browserprofiler-${{ matrix.target }}
+          name: waypoint-${{ matrix.target }}
           path: dist/*
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')

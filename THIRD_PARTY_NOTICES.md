@@ -1,6 +1,6 @@
 # Third-party notices
 
-BrowserProfiler includes the following third-party works.
+Waypoint includes the following third-party works.
 
 ## Lucide icons — ISC License
 

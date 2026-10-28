@@ -11,16 +11,16 @@ fn scheme_of(s: &str) -> Option<String> {
 }
 
 /// Our own scheme, which a bookmarklet or extension uses to hand over
-/// the page or link it is on: `browserprofiler:<url>` (also
-/// `browserprofiler://<url>`, and the link percent-encoded).
-pub const OWN_SCHEME: &str = "browserprofiler";
+/// the page or link it is on: `waypoint:<url>` (also
+/// `waypoint://<url>`, and the link percent-encoded).
+pub const OWN_SCHEME: &str = "waypoint";
 
 fn strip_own_scheme(raw: &str) -> Option<String> {
     if scheme_of(raw).as_deref() != Some(OWN_SCHEME) {
         return None;
     }
     let rest = &raw[OWN_SCHEME.len() + 1..];
-    // `browserprofiler://https://x` and `browserprofiler://https//x` (some
+    // `waypoint://https://x` and `waypoint://https//x` (some
     // apps drop the colon after the second scheme).
     let rest = rest.strip_prefix("//").filter(|r| scheme_of(r).is_some() || r.starts_with("http")).unwrap_or(rest);
     let rest = if rest.len() > 6 && rest[..6].eq_ignore_ascii_case("http%3") || rest.len() > 7 && rest[..7].eq_ignore_ascii_case("https%3") {
@@ -316,6 +316,7 @@ fn kind_label(k: RuleKind) -> &'static str {
 }
 
 #[cfg(test)]
+#[allow(clippy::field_reassign_with_default)]
 mod tests {
     use super::*;
     use crate::config::LastOpen;

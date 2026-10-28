@@ -94,7 +94,7 @@ unsafe fn register_class() {
         wc.lpfnWndProc = Some(wndproc);
         wc.hInstance = HINSTANCE(h);
         wc.hCursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
-        wc.lpszClassName = w!("browserprofiler_overlay");
+        wc.lpszClassName = w!("waypoint_overlay");
         if class_ok(RegisterClassExW(&wc)) {
             CLASS_REGISTERED.store(true, std::sync::atomic::Ordering::Relaxed);
         }
@@ -924,8 +924,8 @@ pub fn run(driver: &mut dyn Driver) -> i32 {
         let slot: Box<*mut dyn Driver> = Box::new(driver);
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-            w!("browserprofiler_overlay"),
-            w!("BrowserProfiler"),
+            w!("waypoint_overlay"),
+            w!("Waypoint"),
             WS_POPUP,
             -32000,
             -32000,
@@ -1082,7 +1082,7 @@ unsafe fn sync_frame(hwnd: HWND, st: &WinState<'_>, drv: &dyn Driver) {
     }
 }
 
-const WINDOW_CLASS: PCWSTR = w!("browserprofiler_window");
+const WINDOW_CLASS: PCWSTR = w!("waypoint_window");
 /// Registered successfully (a failure is not cached: the next call retries).
 static WINDOW_CLASS_OK: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
 

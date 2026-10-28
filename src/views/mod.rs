@@ -1,4 +1,4 @@
-//! BrowserProfiler's windows: the profile picker and Settings, painted
+//! Waypoint's windows: the profile picker and Settings, painted
 //! with the kit's controls in the Settings board's tokens.
 
 mod picker;
@@ -161,7 +161,7 @@ fn run_page(page: &mut impl Page, title: &str, w: u32, h: u32, front: bool) {
     };
     let spec = WindowSpec { title: title.into(), w, h, resizable: false, min: (w, h), controls: Controls::Close };
     if let Err(e) = wind::run_window(spec, &mut host) {
-        eprintln!("browserprofiler: {e:#}");
+        eprintln!("waypoint: {e:#}");
     }
 }
 

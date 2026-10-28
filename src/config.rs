@@ -93,7 +93,7 @@ impl Default for Config {
 pub fn dir() -> PathBuf {
     crate::dirs::config_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("BrowserProfiler")
+        .join("Waypoint")
 }
 
 fn read(name: &str) -> Option<Value> {
@@ -278,6 +278,7 @@ impl State {
 }
 
 #[cfg(test)]
+#[allow(clippy::field_reassign_with_default)]
 mod tests {
     use super::*;
 

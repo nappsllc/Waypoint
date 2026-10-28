@@ -69,14 +69,14 @@ mod uitext;
 #[allow(dead_code, unused_imports)]
 mod wind;
 
-const HELP: &str = "BrowserProfiler — open every link in the right browser and profile
+const HELP: &str = "Waypoint — open every link in the right browser and profile
 
 Usage:
-  browserprofiler <url>          route a link (this is what the OS calls)
-  browserprofiler --pick <url> [--source <app>]   always show the picker
-  browserprofiler --settings     open settings
-  browserprofiler --register     make BrowserProfiler the default browser
-  browserprofiler --unregister   stop being the default browser
+  waypoint <url>          route a link (this is what the OS calls)
+  waypoint --pick <url> [--source <app>]   always show the picker
+  waypoint --settings     open settings
+  waypoint --register     make Waypoint the default browser
+  waypoint --unregister   stop being the default browser
 ";
 
 /// Opens the link if a rule decides; `Err(url)` means the user must pick.

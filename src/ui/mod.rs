@@ -271,7 +271,7 @@ impl Clipboard for SystemClipboard {
 
     fn set(&mut self, text: &str) {
         if let Err(e) = crate::clip::set_text(text) {
-            eprintln!("browserprofiler: clipboard: {e:#}");
+            eprintln!("waypoint: clipboard: {e:#}");
         }
     }
 }

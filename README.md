@@ -1,4 +1,4 @@
-# BrowserProfiler
+# Waypoint
 
 Open every link in the right browser **and profile**: work links in the
 work Chrome profile, a client's tools in theirs, everything else wherever
@@ -24,8 +24,8 @@ spirit of Browser Tamer.
 
 ## How it works
 
-BrowserProfiler registers as your default browser. When any app opens a
-link, the OS starts BrowserProfiler with it:
+Waypoint registers as your default browser. When any app opens a
+link, the OS starts Waypoint with it:
 
 1. The link is unwrapped (Safe Links and the like).
 2. **Site rules**, top to bottom: the first match wins.
@@ -41,48 +41,48 @@ The link is passed to the browser byte for byte (OAuth `state` and
 signatures intact), and only `http`, `https` and `file` links are accepted.
 
 Links you click *inside* a browser stay in that browser. To move one, hand
-it over with the `browserprofiler:` link (below).
+it over with the `waypoint:` link (below).
 
 ## Moving a link from the browser
 
-BrowserProfiler also handles `browserprofiler:<url>`. Make a bookmark with
+Waypoint also handles `waypoint:<url>`. Make a bookmark with
 one of these as its address:
 
 **Open this page elsewhere**
 
 ```
-javascript:location.href='browserprofiler:'+location.href
+javascript:location.href='waypoint:'+location.href
 ```
 
 **Open the next link I click elsewhere**
 
 ```
-javascript:(()=>{addEventListener('click',e=>{const a=e.target.closest('a[href]');if(!a)return;e.preventDefault();e.stopImmediatePropagation();location.href='browserprofiler:'+a.href},{capture:true,once:true})})()
+javascript:(()=>{addEventListener('click',e=>{const a=e.target.closest('a[href]');if(!a)return;e.preventDefault();e.stopImmediatePropagation();location.href='waypoint:'+a.href},{capture:true,once:true})})()
 ```
 
-The browser asks once whether to open BrowserProfiler; tick "Always allow".
+The browser asks once whether to open Waypoint; tick "Always allow".
 The usual rules apply, then the picker.
 
 ## Install
 
 Download the build for your OS from Releases, or build it (below).
 
-- **Windows:** put `BrowserProfiler.exe` somewhere permanent, run
-  `BrowserProfiler.exe --register`, then pick BrowserProfiler in the
+- **Windows:** put `Waypoint.exe` somewhere permanent, run
+  `Waypoint.exe --register`, then pick Waypoint in the
   Default apps page that opens. Or open Settings and click *Make default*.
-- **macOS:** move `BrowserProfiler.app` to Applications, open it, and click
+- **macOS:** move `Waypoint.app` to Applications, open it, and click
   *Make default* in Settings (confirm macOS's dialog).
-- **Linux:** put `browserprofiler` on your PATH and run
-  `browserprofiler --register` (xdg-utils). `--unregister` restores the
+- **Linux:** put `waypoint` on your PATH and run
+  `waypoint --register` (xdg-utils). `--unregister` restores the
   previous default browser.
 
 Run it with no arguments for Settings.
 
 ```
-browserprofiler <url>                         route a link (what the OS runs)
-browserprofiler --pick <url> [--source <app>] always show the picker
-browserprofiler --settings                    Settings
-browserprofiler --register | --unregister     become / stop being the default browser
+waypoint <url>                         route a link (what the OS runs)
+waypoint --pick <url> [--source <app>] always show the picker
+waypoint --settings                    Settings
+waypoint --register | --unregister     become / stop being the default browser
 ```
 
 ## Browsers found
@@ -99,9 +99,9 @@ arguments).
 
 Everything is in one file, saved as you change it:
 
-- Windows: `%APPDATA%\BrowserProfiler\config.json`
-- macOS: `~/Library/Application Support/BrowserProfiler/config.json`
-- Linux: `~/.config/BrowserProfiler/config.json`
+- Windows: `%APPDATA%\Waypoint\config.json`
+- macOS: `~/Library/Application Support/Waypoint/config.json`
+- Linux: `~/.config/Waypoint/config.json`
 
 ```json
 {
@@ -130,7 +130,7 @@ cargo build --release
 ```
 
 - Linux needs the X11 and Xrandr development headers.
-- macOS: `packaging/macos/bundle.sh` makes `target/BrowserProfiler.app`.
+- macOS: `packaging/macos/bundle.sh` makes `target/Waypoint.app`.
 - Windows: the icon and version info are embedded when `rc.exe` (Windows SDK)
   is found.
 

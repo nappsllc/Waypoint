@@ -1,4 +1,4 @@
-//! The few Win32 calls BrowserProfiler makes outside the window kit,
+//! The few Win32 calls Waypoint makes outside the window kit,
 //! declared by hand, and a small registry key type over advapi32.
 
 #![allow(non_snake_case, clippy::upper_case_acronyms)]

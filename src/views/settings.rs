@@ -447,9 +447,9 @@ impl Settings {
     fn general(&mut self, ui: &mut Ui, tok: &Tok) {
         sec(ui, tok, "Default browser");
         let (label, help) = if self.is_default {
-            ("BrowserProfiler is your default browser", "Links from other apps come here first, then open in the right profile.")
+            ("Waypoint is your default browser", "Links from other apps come here first, then open in the right profile.")
         } else {
-            ("BrowserProfiler is not the default browser", "Make it the default so links from mail, chat and other apps come here.")
+            ("Waypoint is not the default browser", "Make it the default so links from mail, chat and other apps come here.")
         };
         let mut make = false;
         srow(ui, tok, label, Some(help), |ui| {
@@ -802,5 +802,5 @@ impl Settings {
 /// Show Settings until it is closed.
 pub fn run() {
     let mut s = Settings::new();
-    run_page(&mut s, "BrowserProfiler", W, H, false);
+    run_page(&mut s, "Waypoint", W, H, false);
 }
