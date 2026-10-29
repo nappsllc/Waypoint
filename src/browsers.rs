@@ -78,6 +78,7 @@ pub fn detect(cfg: &Config) -> Vec<Target> {
             Kind::Firefox => {
                 if let Some(dir) = spec.data.iter().find(|d| d.join("profiles.ini").exists()) {
                     for (name, label, email) in firefox_profiles(dir) {
+                        let label = firefox_name(label, email.as_deref());
                         out.push(Target {
                             id: format!("{}:{}", spec.id, name),
                             browser: spec.name.into(),
@@ -275,6 +276,15 @@ fn firefox_profiles(data: &Path) -> Vec<(String, String, Option<String>)> {
             (p.0.clone(), label, firefox_account(&dir))
         })
         .collect()
+}
+
+/// What to call a Firefox profile: "Default" says nothing, so a signed-in
+/// default profile goes by its account's email.
+fn firefox_name(label: String, email: Option<&str>) -> String {
+    match email {
+        Some(e) if label == "Default" => e.to_string(),
+        _ => label,
+    }
 }
 
 /// The email of the Mozilla account a Firefox profile is signed in to.
@@ -664,6 +674,10 @@ mod tests {
         std::fs::write(dir.join("Profiles/g.default-release/signedInUser.json"), r#"{"version":1,"accountData":{"email":"me@mozilla.test","sessionToken":"x"}}"#).unwrap();
         let emails: Vec<_> = firefox_profiles(&dir).into_iter().map(|(_, _, e)| e).collect();
         assert_eq!(emails, vec![None, Some("me@mozilla.test".to_string())]);
+        // A signed-in default profile goes by its email; the rest keep their names.
+        assert_eq!(firefox_name("Default".into(), Some("me@mozilla.test")), "me@mozilla.test");
+        assert_eq!(firefox_name("Default".into(), None), "Default");
+        assert_eq!(firefox_name("work".into(), Some("me@mozilla.test")), "work");
         // No [Install] section: Default=1 decides.
         std::fs::write(dir.join("profiles.ini"), "[Profile0]\nName=default\nPath=a\nDefault=1\n[Profile1]\nName=work\nPath=b\n").unwrap();
         assert_eq!(ff(&dir), pairs(&[("default", "Default"), ("work", "work")]));

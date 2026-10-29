@@ -552,8 +552,8 @@ impl Picker {
         let name_y = iy + icon + 18.0;
         let name = ui.fit_text(12.5, display_name(&tg), tw);
         text_centered(ui, 12.5, &name, r.x + r.w / 2.0, name_y, tok.tx, true);
-        let sub = match (&tg.email, &tg.profile, self.by_name()) {
-            (Some(e), _, _) => e.clone(),
+        let sub = match (shown_email(&tg), &tg.profile, self.by_name()) {
+            (Some(e), _, _) => e.to_string(),
             (None, Some(_), true) => tg.browser.clone(),
             (None, Some(_), false) => String::new(),
             (None, None, _) => tr!("common.browser").into(),

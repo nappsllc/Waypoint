@@ -556,7 +556,7 @@ impl Settings {
         let room = w - PAD_X - bw - 12.0 - tx;
         let name = t.profile.clone().unwrap_or_else(|| t.browser.clone());
         let name = ui.fit_text(14.0, &name, room);
-        let sub = match (&t.profile, &t.email) {
+        let sub = match (&t.profile, shown_email(&t)) {
             (Some(_), Some(e)) => format!("{} \u{b7} {e}", t.browser),
             (Some(_), None) => t.browser.clone(),
             (None, _) => tr!("common.browser").into(),

@@ -384,6 +384,11 @@ fn display_name(t: &Target) -> &str {
     t.profile.as_deref().unwrap_or(&t.browser)
 }
 
+/// The email to show under a profile's name, unless the name already is it.
+fn shown_email(t: &Target) -> Option<&str> {
+    t.email.as_deref().filter(|e| t.profile.as_deref() != Some(*e))
+}
+
 /// A profile at list size: the browser icon `d` across with its x at
 /// `x`, centred on `cy`, and the profile's picture on its corner.
 fn profile_icon(ui: &mut Ui, pics: &mut Pics, t: &Target, x: f32, cy: f32, d: f32) {
@@ -422,7 +427,7 @@ fn profile_rows(ui: &mut Ui, tok: &Tok, pics: &mut Pics, targets: &[Target], id:
         let tw = b.w - 100.0;
         let name = ui.fit_text(12.5, display_name(t), tw);
         ui.text_at(12.5, &name, ui.px(tx), ui.px(cy - 7.0), tok.tx.fade(k), false);
-        let sub = match &t.email {
+        let sub = match shown_email(t) {
             Some(e) if t.profile.is_some() => format!("{} \u{b7} {e}", t.browser),
             _ => t.browser.clone(),
         };
