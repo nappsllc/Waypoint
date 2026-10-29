@@ -84,8 +84,6 @@ struct Settings {
     /// A line in the footer: (text, is an error, when).
     status: Option<(String, bool, Instant)>,
     modal: Option<AppPicker>,
-    /// The language list is open, scrolled to this row.
-    langs: Option<usize>,
     try_url: TextState,
     focus_next: Option<String>,
     close: bool,
@@ -117,7 +115,6 @@ impl Settings {
             live: None,
             status: None,
             modal: None,
-            langs: None,
             try_url: TextState::new("https://"),
             focus_next: None,
             close: false,
@@ -389,7 +386,7 @@ impl Page for Settings {
 
     fn paint(&mut self, ui: &mut Ui, (w, h): (f32, f32)) {
         let tok = compact(ui);
-        ui.enabled = self.modal.is_none() && self.langs.is_none();
+        ui.enabled = self.modal.is_none();
         if let Some(id) = self.focus_next.take() {
             ui.focus.focus(&id);
         }
@@ -402,17 +399,11 @@ impl Page for Settings {
             ui.enabled = true;
             self.app_picker(ui, &tok, w, h);
         }
-        if self.langs.is_some() {
-            ui.enabled = true;
-            self.lang_picker(ui, &tok, w, h);
-        }
     }
 
     fn after(&mut self, out: Out) {
         if out.escape {
-            if self.langs.is_some() {
-                self.langs = None;
-            } else if self.modal.is_some() {
+            if self.modal.is_some() {
                 self.modal = None;
             } else {
                 self.close = true;
@@ -760,18 +751,27 @@ impl Settings {
         self.cfg.custom_browsers = list;
 
         sec(ui, tok, tr!("settings.appearance"));
-        let name = language_name(&self.cfg.language);
-        let mut open = false;
+        let mut list: Vec<(String, String)> = vec![(String::new(), language_name(""))];
+        list.extend(crate::i18n::languages().into_iter().map(|l| (l.code.to_string(), l.name.to_string())));
+        let cur = self.cfg.language.trim();
+        let mut sel = list.iter().position(|(code, _)| code.eq_ignore_ascii_case(cur)).unwrap_or(0);
+        let mut picked = false;
         let help = match crate::i18n::fetch_state() {
             crate::i18n::Fetch::Downloading => tr!("settings.language.downloading", name = crate::i18n::current_name()),
+            crate::i18n::Fetch::Unavailable => tr!("settings.language.unavailable", name = crate::i18n::current_name()),
             crate::i18n::Fetch::Failed(error) => tr!("settings.language.failed", name = crate::i18n::current_name(), error),
             _ => tr!("settings.language_help").to_string(),
         };
         srow(ui, tok, tr!("settings.language"), Some(&help), |ui| {
-            open = ui.cbutton("language", &name, Some("chevron"), false, tok);
+            let refs: Vec<&str> = list.iter().map(|(_, name)| name.as_str()).collect();
+            picked = ui.width(220.0).dropdown("language", &refs, &mut sel);
         });
-        if open {
-            self.langs = Some(0);
+        if picked {
+            self.cfg.language = list[sel].0.clone();
+            crate::i18n::set_language(&self.cfg.language);
+            crate::i18n::fetch_wanted(true);
+            // Saved now: other windows (the tray) follow it.
+            self.save();
         }
         let mut t = THEMES.iter().position(|(v, _)| self.cfg.theme.eq_ignore_ascii_case(v)).unwrap_or(0);
         srow(ui, tok, tr!("settings.theme"), None, |ui| {
@@ -1006,77 +1006,6 @@ impl Settings {
             apps.retain(|a| !a.eq_ignore_ascii_case(crate::platform::APP_NAME));
             self.modal = Some(AppPicker { apps, search: TextState::default(), top: 0 });
             self.focus_next = Some("app_search".into());
-        }
-    }
-
-    // --- The language list ----------------------------------------------------
-
-    /// The languages over the window: the system's, then each one in its
-    /// own name; a click picks it (and the window switches at once).
-    fn lang_picker(&mut self, ui: &mut Ui, tok: &Tok, w: f32, h: f32) {
-        let Some(mut top) = self.langs else { return };
-        let (cw, ch) = (340.0, (h - 60.0).min(480.0));
-        let card = FRect { x: ((w - cw) / 2.0).round(), y: ((h - ch) / 2.0).round(), w: cw, h: ch };
-        ui.modal_card(card);
-        fill_rounded(ui, card, 12.0, tok.win);
-        let p = phys(ui, card);
-        ui.fb.stroke_rounded(p, ui.px(12.0), ui.px(1.0), tok.sep);
-        let pad = 20.0;
-        let inner = cw - 2.0 * pad;
-        ui.text_at(14.0, tr!("settings.language"), ui.px(card.x + pad), ui.px(card.y + pad + 8.0), tok.tx, true);
-        let mut list: Vec<(String, String)> = vec![(String::new(), language_name(""))];
-        list.extend(crate::i18n::languages().into_iter().map(|l| (l.code.to_string(), l.name.to_string())));
-        let ly = card.y + pad + 28.0;
-        let lh = card.y1() - pad - CTL - 12.0 - ly;
-        let rh = 28.0;
-        let rows = (lh / rh).floor().max(1.0) as usize;
-        let max = list.len().saturating_sub(rows);
-        if ui.input.wheel != 0 && hovered(ui, FRect { x: card.x, y: ly, w: cw, h: lh }) {
-            top = if ui.input.wheel > 0 { top.saturating_sub(3) } else { (top + 3).min(max) };
-        }
-        top = top.min(max);
-        let cur = self.cfg.language.trim().to_ascii_lowercase();
-        let mut chosen = None;
-        for (row, (code, name)) in list.iter().enumerate().skip(top).take(rows) {
-            let r = FRect { x: card.x + pad - 6.0, y: ly + (row - top) as f32 * rh, w: inner + 12.0, h: rh - 2.0 };
-            if hovered(ui, r) {
-                fill_rounded(ui, r, 6.0, tok.hv);
-            }
-            if pressed(ui, r) {
-                chosen = Some(code.clone());
-            }
-            if code.to_ascii_lowercase() == cur {
-                let s = ui.px(15.0);
-                let (ix, iy) = (ui.px(r.x + 8.0), ui.px(r.y + r.h / 2.0) - s / 2.0);
-                crate::icon_path::draw_icon(&mut ui.fb, "check", ix, iy, s, tok.acfg);
-            }
-            let name = ui.fit_text(12.5, name, r.w - 44.0);
-            ui.text_at(12.5, &name, ui.px(r.x + 32.0), ui.px(r.y + r.h / 2.0), tok.tx, false);
-        }
-        // How far down the list is.
-        if max > 0 {
-            let th = lh * rows as f32 / list.len() as f32;
-            let ty = ly + (lh - th) * top as f32 / max as f32;
-            fill_rounded(ui, FRect { x: card.x1() - 8.0, y: ty, w: 3.0, h: th }, 1.5, tok.bd);
-        }
-        let bar = FRect { x: card.x + pad, y: card.y1() - pad - CTL, w: inner, h: CTL };
-        let mut cancel = false;
-        ui.area(bar, |ui| {
-            ui.row_rtl(|ui| {
-                cancel = ui.width(button_w(ui, tr!("common.cancel"), 76.0)).cbutton("lang_cancel", tr!("common.cancel"), None, false, tok);
-            })
-        });
-        self.langs = Some(top);
-        if cancel {
-            self.langs = None;
-        }
-        if let Some(code) = chosen {
-            self.langs = None;
-            self.cfg.language = code;
-            crate::i18n::set_language(&self.cfg.language);
-            crate::i18n::fetch_wanted(true);
-            // Saved now: other windows (the tray) follow it.
-            self.save();
         }
     }
 
@@ -1588,53 +1517,59 @@ mod tests {
         }
         cfg.rules.push(Rule::new(RuleKind::Regex, "(".into(), "chrome:Profile 1".into()));
         config::save(&cfg).unwrap();
-        let check = |s: &Sim<Settings>, what: &str, lang: &str| {
-            let p = s.problems();
+        let check = |s: &mut Sim<Settings>, what: &str, lang: &str| {
+            let mut p = s.problems();
+            if !p.is_empty() {
+                // A font another test thread found mid-frame can change a
+                // width between measuring and drawing: a real cut stays.
+                crate::text::wait_fonts();
+                s.frame();
+                p = s.problems();
+            }
             assert!(p.is_empty(), "{lang} {what}: {p:#?}");
         };
         for lang in crate::ui::preview::langs() {
             crate::i18n::with_lang(lang, || {
                 let mut s = settings();
-                check(&s, "general", lang);
+                check(&mut s, "general", lang);
                 for i in 0..30 {
                     s.wheel(-120, 500.0, 300.0);
-                    check(&s, &format!("general, scrolled {i}"), lang);
+                    check(&mut s, &format!("general, scrolled {i}"), lang);
                 }
-                s.page.langs = Some(0);
-                s.frame();
-                check(&s, "languages", lang);
-                s.page.langs = Some(usize::MAX);
-                s.frame();
-                check(&s, "languages, at the end", lang);
-                s.page.langs = None;
+                click(&mut s, "language");
+                assert!(s.page.cfg.language.is_empty(), "opening the list picks nothing");
+                check(&mut s, "languages", lang);
+                s.key(key::END);
+                check(&mut s, "languages, at the end", lang);
+                s.key(key::ESCAPE);
                 for st in
                     [Upd::Available(Release { version: "9.9.9".into(), assets: vec![] }), Upd::Failed("x".into()), Upd::Installing("9.9.9".into())]
                 {
                     *s.page.upd.lock().unwrap() = st;
                     s.frame();
-                    check(&s, "an update", lang);
+                    check(&mut s, "an update", lang);
                     about(&mut s);
-                    check(&s, "about, an update", lang);
+                    check(&mut s, "about, an update", lang);
                     rail(&mut s, 0);
                 }
                 *s.page.upd.lock().unwrap() = Upd::Idle;
                 about(&mut s);
-                check(&s, "about", lang);
+                check(&mut s, "about", lang);
                 rail(&mut s, 2);
-                check(&s, "a profile", lang);
+                check(&mut s, "a profile", lang);
                 for i in 0..20 {
                     s.wheel(-120, 500.0, 300.0);
-                    check(&s, &format!("a profile, scrolled {i}"), lang);
+                    check(&mut s, &format!("a profile, scrolled {i}"), lang);
                 }
                 s.page.modal = Some(AppPicker { apps: vec!["Slack".into(), "Kiro".into()], search: TextState::default(), top: 0 });
                 s.frame();
-                check(&s, "apps", lang);
+                check(&mut s, "apps", lang);
                 s.page.modal.as_mut().unwrap().search = TextState::new("zzz");
                 s.frame();
-                check(&s, "apps, no match", lang);
+                check(&mut s, "apps, no match", lang);
                 s.page.modal.as_mut().unwrap().apps.clear();
                 s.frame();
-                check(&s, "apps, none", lang);
+                check(&mut s, "apps, none", lang);
                 s.save(&format!("lang/{lang}/settings"));
             });
         }
