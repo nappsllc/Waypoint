@@ -505,6 +505,23 @@ pub fn run_home() {
 }
 
 #[cfg(test)]
+mod link_tests {
+    use super::picker::link_runs;
+
+    #[test]
+    fn a_link_reads_left_to_right_in_a_mirrored_frame() {
+        // Left to right: the host, then the rest after it.
+        assert_eq!(link_runs(10.0, 80.0, 120.0, false), (10.0, 90.0));
+        // Mirrored (x runs from the right edge): the rest first, then the
+        // host, which the flip puts on the left of it on screen.
+        let (hx, rx) = link_runs(10.0, 80.0, 120.0, true);
+        assert_eq!((hx, rx), (130.0, 10.0));
+        let mirror = |x: f32, wid: f32| 400.0 - x - wid;
+        assert!(mirror(hx, 80.0) < mirror(rx, 120.0), "host left of the rest on screen");
+    }
+}
+
+#[cfg(test)]
 mod scroll_tests {
     use super::*;
 

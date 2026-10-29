@@ -252,6 +252,14 @@ impl Picker {
     }
 }
 
+/// Where the link's host (`hw` wide) and the rest of it (`rw`) go, from
+/// `x` on. A link reads left to right in every language: a right-to-left
+/// frame is drawn mirrored, so there the rest comes first and the host
+/// after it, and the flip puts the host back on the left.
+pub(super) fn link_runs(x: f32, hw: f32, rw: f32, rtl: bool) -> (f32, f32) {
+    if rtl { (x + rw, x) } else { (x, x + hw) }
+}
+
 /// The host without a leading `www.` (what a site rule names).
 fn site_of(host: &str) -> String {
     host.strip_prefix("www.").unwrap_or(host).to_string()
@@ -423,13 +431,12 @@ impl Page for Picker {
             _ => (bare, ""),
         };
         let host = ui.fit_text(12.5, host, (end - x).max(20.0));
-        let (hx, hy) = (ui.px(x), ui.px(cy));
-        ui.text_at(12.5, &host, hx, hy, tok.tx, true);
-        x += ui.text_w(12.5, &host) + 0.5;
-        if !rest.is_empty() && end - x > 24.0 {
-            let rest = ui.fit_text(12.5, rest, end - x);
-            let (rx, ry) = (ui.px(x), ui.px(cy));
-            ui.text_at(12.5, &rest, rx, ry, tok.tx3, false);
+        let hw = ui.text_w(12.5, &host) + 0.5;
+        let rest = if !rest.is_empty() && end - x - hw > 24.0 { ui.fit_text(12.5, rest, end - x - hw) } else { String::new() };
+        let (hx, rx) = link_runs(x, hw, ui.text_w(12.5, &rest), crate::i18n::is_rtl());
+        ui.text_at(12.5, &host, ui.px(hx), ui.px(cy), tok.tx, true);
+        if !rest.is_empty() {
+            ui.text_at(12.5, &rest, ui.px(rx), ui.px(cy), tok.tx3, false);
         }
         let mut g = GROUPS.iter().position(|g| g.0 == self.cfg.picker_group).unwrap_or(0);
         ui.area(FRect { x: w - PAD - gw, y: cy - CTL / 2.0, w: gw, h: CTL }, |ui| {
