@@ -91,6 +91,7 @@ settings.language_help = Waypoint mengikuti bahasa sistem kecuali Anda memilih y
 settings.language.system = Sistem ({name})
 settings.language.downloading = Mengunduh {name}…
 settings.language.failed = Tidak dapat mengunduh {name} ({error}). Pilih lagi untuk mencoba ulang.
+settings.language.unavailable = {name} belum tersedia untuk versi ini.
 settings.picker.size = Ukuran
 settings.picker.size_help = Seberapa besar ubin profil.
 settings.picker.order_help = Dikelompokkan per browser, atau semua profil dari A sampai Z. Bisa juga diganti di pemilih.

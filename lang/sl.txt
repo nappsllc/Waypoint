@@ -91,6 +91,7 @@ settings.language_help = Waypoint uporablja jezik sistema, razen če izberete dr
 settings.language.system = Sistem ({name})
 settings.language.downloading = Prenašanje: {name}…
 settings.language.failed = Prenos {name} ni uspel ({error}). Izberite ga znova za ponovni poskus.
+settings.language.unavailable = {name} za to različico še ni na voljo.
 settings.picker.size = Velikost
 settings.picker.size_help = Kako velike so ploščice profilov.
 settings.picker.order_help = Združeno po brskalniku ali vsi profili od A do Ž. Preklopite lahko tudi v izbirniku.

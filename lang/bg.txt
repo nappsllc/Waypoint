@@ -91,6 +91,7 @@ settings.language_help = Waypoint следва езика на системат�
 settings.language.system = Системен ({name})
 settings.language.downloading = Изтегляне на {name}…
 settings.language.failed = {name} не можа да се изтегли ({error}). Изберете го отново, за да опитате пак.
+settings.language.unavailable = {name} все още не е наличен за тази версия.
 settings.picker.size = Размер
 settings.picker.size_help = Колко големи са плочките на профилите.
 settings.picker.order_help = Групирани по браузър или всички профили от А до Я. Може да се смени и от избора.

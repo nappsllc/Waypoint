@@ -91,6 +91,7 @@ settings.language_help = Waypoint использует язык системы, 
 settings.language.system = Системный ({name})
 settings.language.downloading = Загрузка: {name}…
 settings.language.failed = Не удалось загрузить {name} ({error}). Выберите язык ещё раз, чтобы повторить.
+settings.language.unavailable = {name} пока недоступен для этой версии.
 settings.picker.size = Размер
 settings.picker.size_help = Размер плиток профилей.
 settings.picker.order_help = По браузерам или все профили от А до Я. Переключить можно и в окне выбора.

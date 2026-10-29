@@ -91,6 +91,7 @@ settings.language_help = Waypoint seuraa järjestelmän kieltä, ellet valitse k
 settings.language.system = Järjestelmä ({name})
 settings.language.downloading = Ladataan: {name}…
 settings.language.failed = Kielen {name} lataus epäonnistui ({error}). Valitse se uudelleen yrittääksesi taas.
+settings.language.unavailable = {name} ei ole vielä saatavilla tähän versioon.
 settings.picker.size = Koko
 settings.picker.size_help = Kuinka isoja profiiliruudut ovat.
 settings.picker.order_help = Selaimittain ryhmiteltynä tai kaikki profiilit A–Ö. Valitsimessa voi myös vaihtaa.

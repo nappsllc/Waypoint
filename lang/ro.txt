@@ -91,6 +91,7 @@ settings.language_help = Waypoint folosește limba sistemului, dacă nu alegi al
 settings.language.system = Sistem ({name})
 settings.language.downloading = Se descarcă {name}…
 settings.language.failed = Nu s-a putut descărca {name} ({error}). Alege-o din nou pentru a reîncerca.
+settings.language.unavailable = {name} nu este încă disponibilă pentru această versiune.
 settings.picker.size = Mărime
 settings.picker.size_help = Cât de mari sunt dalele profilurilor.
 settings.picker.order_help = Grupate după browser sau toate profilurile de la A la Z. Poți schimba și din selector.

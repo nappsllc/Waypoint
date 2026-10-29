@@ -91,6 +91,7 @@ settings.language_help = जब तक आप कोई और न चुने�
 settings.language.system = सिस्टम ({name})
 settings.language.downloading = {name} डाउनलोड हो रही है…
 settings.language.failed = {name} डाउनलोड नहीं हो सकी ({error})। फिर से कोशिश करने के लिए इसे दोबारा चुनें।
+settings.language.unavailable = {name} इस संस्करण के लिए अभी उपलब्ध नहीं है।
 settings.picker.size = आकार
 settings.picker.size_help = प्रोफ़ाइल टाइलें कितनी बड़ी हैं।
 settings.picker.order_help = ब्राउज़र के अनुसार समूहित, या सभी प्रोफ़ाइलें A से Z। पिकर में भी बदल सकते हैं।

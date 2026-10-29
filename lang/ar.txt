@@ -91,6 +91,7 @@ settings.language_help = يتبع Waypoint لغة النظام ما لم تخت�
 settings.language.system = النظام ({name})
 settings.language.downloading = جارٍ تنزيل {name}…
 settings.language.failed = تعذّر تنزيل {name} ({error}). اخترها مرة أخرى لإعادة المحاولة.
+settings.language.unavailable = {name} غير متاحة لهذا الإصدار بعد.
 settings.picker.size = الحجم
 settings.picker.size_help = حجم مربعات الملفات الشخصية.
 settings.picker.order_help = مجمّعة حسب المتصفح، أو كل الملفات الشخصية أبجديًا. يمكن التبديل من المنتقي أيضًا.

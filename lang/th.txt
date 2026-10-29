@@ -91,6 +91,7 @@ settings.language_help = Waypoint ใช้ภาษาของระบบ เ
 settings.language.system = ระบบ ({name})
 settings.language.downloading = กำลังดาวน์โหลด {name}…
 settings.language.failed = ดาวน์โหลด {name} ไม่ได้ ({error}) เลือกอีกครั้งเพื่อลองใหม่
+settings.language.unavailable = {name} ยังไม่มีให้ใช้ในเวอร์ชันนี้
 settings.picker.size = ขนาด
 settings.picker.size_help = ขนาดของไทล์โปรไฟล์
 settings.picker.order_help = จัดกลุ่มตามเบราว์เซอร์ หรือทุกโปรไฟล์เรียง A–Z สลับได้ในตัวเลือกด้วย

@@ -91,6 +91,7 @@ settings.language_help = Waypoint folgt der Systemsprache, solange du keine wäh
 settings.language.system = System ({name})
 settings.language.downloading = {name} wird heruntergeladen…
 settings.language.failed = {name} konnte nicht geladen werden ({error}). Zum erneuten Versuch noch einmal wählen.
+settings.language.unavailable = {name} ist für diese Version noch nicht verfügbar.
 settings.picker.size = Größe
 settings.picker.size_help = Wie groß die Profilkacheln sind.
 settings.picker.order_help = Nach Browser gruppiert oder alle Profile von A bis Z. Die Auswahl kann auch umschalten.

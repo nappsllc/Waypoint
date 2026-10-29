@@ -91,6 +91,7 @@ settings.language_help = Siz başka bir dil seçmedikçe Waypoint sistem dilini 
 settings.language.system = Sistem ({name})
 settings.language.downloading = {name} indiriliyor…
 settings.language.failed = {name} indirilemedi ({error}). Yeniden denemek için tekrar seçin.
+settings.language.unavailable = {name} bu sürüm için henüz kullanılamıyor.
 settings.picker.size = Boyut
 settings.picker.size_help = Profil kutucuklarının ne kadar büyük olduğu.
 settings.picker.order_help = Tarayıcıya göre gruplu ya da tüm profiller A'dan Z'ye. Seçiciden de değiştirilebilir.

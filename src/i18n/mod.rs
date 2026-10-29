@@ -357,6 +357,8 @@ pub enum Fetch {
     #[cfg_attr(test, allow(dead_code))]
     Missing,
     Downloading,
+    /// This version's release has no file for it (not published yet).
+    Unavailable,
     Failed(String),
 }
 
@@ -589,7 +591,7 @@ pub fn fetch_wanted(retry: bool) {
         let mut f = k.fetch.lock().unwrap_or_else(|e| e.into_inner());
         match *f {
             Fetch::Downloading => return,
-            Fetch::Failed(_) if !retry => return,
+            Fetch::Failed(_) | Fetch::Unavailable if !retry => return,
             _ => *f = Fetch::Downloading,
         }
     }
@@ -598,6 +600,7 @@ pub fn fetch_wanted(retry: bool) {
         let r = files::download(k.code, l.size, l.sha256);
         *k.fetch.lock().unwrap_or_else(|e| e.into_inner()) = match r {
             Ok(()) => Fetch::Unknown,
+            Err(e) if e.contains("404") => Fetch::Unavailable,
             Err(e) => Fetch::Failed(e),
         };
         bump();

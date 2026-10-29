@@ -91,6 +91,7 @@ settings.language_help = Waypoint dùng ngôn ngữ hệ thống trừ khi bạn
 settings.language.system = Hệ thống ({name})
 settings.language.downloading = Đang tải {name}…
 settings.language.failed = Không tải được {name} ({error}). Chọn lại để thử lần nữa.
+settings.language.unavailable = {name} chưa có cho phiên bản này.
 settings.picker.size = Kích cỡ
 settings.picker.size_help = Kích thước các ô hồ sơ.
 settings.picker.order_help = Nhóm theo trình duyệt, hoặc mọi hồ sơ từ A đến Z. Cũng có thể đổi trong bộ chọn.

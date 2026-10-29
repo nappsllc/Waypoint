@@ -91,6 +91,7 @@ settings.language_help = A Waypoint a rendszer nyelvét használja, hacsak nem v
 settings.language.system = Rendszer ({name})
 settings.language.downloading = {name} letöltése…
 settings.language.failed = {name} nem tölthető le ({error}). Válaszd ki újra az újrapróbáláshoz.
+settings.language.unavailable = {name} ehhez a verzióhoz még nem érhető el.
 settings.picker.size = Méret
 settings.picker.size_help = Mekkorák a profilcsempék.
 settings.picker.order_help = Böngésző szerint csoportosítva, vagy minden profil A–Z sorrendben. A választóban is átváltható.

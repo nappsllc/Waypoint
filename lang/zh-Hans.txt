@@ -91,6 +91,7 @@ settings.language_help = 除非你另选语言，Waypoint 会跟随系统语言�
 settings.language.system = 系统（{name}）
 settings.language.downloading = 正在下载{name}…
 settings.language.failed = 无法下载{name}（{error}）。再次选择即可重试。
+settings.language.unavailable = 此版本暂不提供{name}。
 settings.picker.size = 大小
 settings.picker.size_help = 配置文件磁贴的大小。
 settings.picker.order_help = 按浏览器分组，或所有配置文件按 A–Z 排列。也可在选择器中切换。

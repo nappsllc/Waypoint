@@ -91,6 +91,7 @@ settings.language_help = Waypoint suit la langue du système, sauf si vous en ch
 settings.language.system = Système ({name})
 settings.language.downloading = Téléchargement de {name}…
 settings.language.failed = Impossible de télécharger {name} ({error}). Choisissez-la de nouveau pour réessayer.
+settings.language.unavailable = {name} n'est pas encore disponible pour cette version.
 settings.picker.size = Taille
 settings.picker.size_help = La taille des tuiles de profil.
 settings.picker.order_help = Groupés par navigateur, ou tous les profils de A à Z. Le sélecteur peut aussi basculer.

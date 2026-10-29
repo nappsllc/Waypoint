@@ -91,6 +91,7 @@ settings.language_help = 言語を選ばない限り、Waypoint はシステム�
 settings.language.system = システム ({name})
 settings.language.downloading = {name} をダウンロード中…
 settings.language.failed = {name} をダウンロードできませんでした ({error})。もう一度選ぶと再試行します。
+settings.language.unavailable = {name} はこのバージョンではまだ利用できません。
 settings.picker.size = サイズ
 settings.picker.size_help = プロファイルのタイルの大きさです。
 settings.picker.order_help = ブラウザー別、またはすべてのプロファイルを A–Z 順に。ピッカーでも切り替えられます。

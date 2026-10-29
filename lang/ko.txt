@@ -91,6 +91,7 @@ settings.language_help = 다른 언어를 고르지 않으면 Waypoint는 시스
 settings.language.system = 시스템 ({name})
 settings.language.downloading = {name} 내려받는 중…
 settings.language.failed = {name}을(를) 내려받지 못했습니다({error}). 다시 고르면 다시 시도합니다.
+settings.language.unavailable = {name}은(는) 이 버전에서 아직 사용할 수 없습니다.
 settings.picker.size = 크기
 settings.picker.size_help = 프로필 타일의 크기입니다.
 settings.picker.order_help = 브라우저별로 묶거나 모든 프로필을 A–Z 순으로. 선택기에서도 바꿀 수 있습니다.

@@ -91,6 +91,7 @@ settings.language_help = Waypoint følger systemets sprog, medmindre du vælger 
 settings.language.system = System ({name})
 settings.language.downloading = Henter {name}…
 settings.language.failed = Kunne ikke hente {name} ({error}). Vælg det igen for at prøve igen.
+settings.language.unavailable = {name} findes endnu ikke til denne version.
 settings.picker.size = Størrelse
 settings.picker.size_help = Hvor store profilfliserne er.
 settings.picker.order_help = Grupperet efter browser, eller alle profiler fra A til Å. Vælgeren kan også skifte.

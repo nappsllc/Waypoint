@@ -91,6 +91,7 @@ settings.language_help = Waypoint משתמש בשפת המערכת, אלא אם 
 settings.language.system = מערכת ({name})
 settings.language.downloading = מוריד את {name}…
 settings.language.failed = לא ניתן להוריד את {name} ‏({error}). בחרו בה שוב כדי לנסות שוב.
+settings.language.unavailable = {name} עדיין לא זמינה לגרסה הזו.
 settings.picker.size = גודל
 settings.picker.size_help = גודל אריחי הפרופילים.
 settings.picker.order_help = מקובצים לפי דפדפן, או כל הפרופילים לפי סדר האלף־בית. אפשר להחליף גם בבורר.

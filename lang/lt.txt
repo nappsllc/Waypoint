@@ -91,6 +91,7 @@ settings.language_help = Waypoint naudoja sistemos kalbą, nebent pasirinksite k
 settings.language.system = Sistemos ({name})
 settings.language.downloading = Atsisiunčiama: {name}…
 settings.language.failed = Nepavyko atsisiųsti: {name} ({error}). Pasirinkite dar kartą, kad bandytumėte vėl.
+settings.language.unavailable = {name} šiai versijai dar neprieinama.
 settings.picker.size = Dydis
 settings.picker.size_help = Kokio dydžio yra profilių plytelės.
 settings.picker.order_help = Sugrupuota pagal naršyklę arba visi profiliai nuo A iki Ž. Perjungti galima ir parinkiklyje.

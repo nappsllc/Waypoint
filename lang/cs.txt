@@ -91,6 +91,7 @@ settings.language_help = Waypoint používá jazyk systému, pokud nezvolíte ji
 settings.language.system = Systémový ({name})
 settings.language.downloading = Stahování: {name}…
 settings.language.failed = {name} nelze stáhnout ({error}). Vyberte ji znovu a zkuste to znovu.
+settings.language.unavailable = {name} zatím pro tuto verzi není k dispozici.
 settings.picker.size = Velikost
 settings.picker.size_help = Jak velké jsou dlaždice profilů.
 settings.picker.order_help = Seskupené podle prohlížeče, nebo všechny profily od A do Z. Přepnout lze i ve výběru.

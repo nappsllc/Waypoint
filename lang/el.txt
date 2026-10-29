@@ -91,6 +91,7 @@ settings.language_help = Το Waypoint ακολουθεί τη γλώσσα το
 settings.language.system = Σύστημα ({name})
 settings.language.downloading = Λήψη {name}…
 settings.language.failed = Η λήψη {name} απέτυχε ({error}). Επιλέξτε τη ξανά για νέα προσπάθεια.
+settings.language.unavailable = {name} δεν είναι ακόμη διαθέσιμα για αυτή την έκδοση.
 settings.picker.size = Μέγεθος
 settings.picker.size_help = Πόσο μεγάλα είναι τα πλακίδια των προφίλ.
 settings.picker.order_help = Ανά πρόγραμμα περιήγησης ή όλα τα προφίλ από το Α ως το Ω. Αλλάζει και από τον επιλογέα.
