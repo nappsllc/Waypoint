@@ -302,6 +302,7 @@ mod linux {
             "edge" => &["microsoft-edge", "microsoft-edge-stable"],
             "brave" => &["brave-browser", "brave"],
             "vivaldi" => &["vivaldi", "vivaldi-stable"],
+            "yandex" => &["yandex-browser", "yandex-browser-beta"],
             "chromium" => &["chromium", "chromium-browser"],
             "opera" => &["opera"],
             "firefox" => &["firefox"],
