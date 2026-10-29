@@ -498,12 +498,11 @@ fn notify_assoc_changed() {
 
 #[cfg(windows)]
 fn open_uri(uri: &str) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let _ = std::process::Command::new("cmd")
-        .args(["/C", "start", "", uri])
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn();
+    use crate::win32::{SW_SHOWNORMAL, ShellExecuteW};
+    let w = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (open, uri) = (w("open"), w(uri));
+    let null = std::ptr::null();
+    unsafe { ShellExecuteW(std::ptr::null_mut(), open.as_ptr(), uri.as_ptr(), null, null, SW_SHOWNORMAL) };
 }
 
 // ---------------------------------------------------------------- macOS
