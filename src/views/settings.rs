@@ -59,7 +59,7 @@ enum Upd {
 
 /// The running-app chooser over the window.
 struct AppPicker {
-    apps: Vec<String>,
+    apps: Vec<crate::platform::RunningApp>,
     search: TextState,
     top: usize,
 }
@@ -1002,7 +1002,7 @@ impl Settings {
         self.cfg.rules = rules;
         if pick {
             let mut apps = crate::platform::running_apps();
-            apps.retain(|a| !a.eq_ignore_ascii_case(crate::platform::APP_NAME));
+            apps.retain(|a| !a.name.eq_ignore_ascii_case(crate::platform::APP_NAME));
             self.modal = Some(AppPicker { apps, search: TextState::default(), top: 0 });
             self.focus_next = Some("app_search".into());
         }
@@ -1035,7 +1035,8 @@ impl Settings {
             }
         });
         let q = m.search.text.trim().to_lowercase();
-        let list: Vec<&String> = m.apps.iter().filter(|a| q.is_empty() || a.to_lowercase().contains(&q)).collect();
+        let list: Vec<&crate::platform::RunningApp> =
+            m.apps.iter().filter(|a| q.is_empty() || a.name.to_lowercase().contains(&q)).collect();
         let ly = top + CTL + 10.0;
         let lh = card.y1() - pad - CTL - 12.0 - ly;
         let rh = 30.0;
@@ -1058,12 +1059,17 @@ impl Settings {
                 fill_rounded(ui, r, 6.0, tok.hv);
             }
             if pressed(ui, r) {
-                chosen = Some((*a).clone());
+                chosen = Some(a.name.clone());
             }
-            let s = ui.px(15.0);
-            let (ix, iy) = (ui.px(r.x + 8.0), ui.px(r.y + r.h / 2.0) - s / 2.0);
-            crate::icon_path::draw_icon(&mut ui.fb, "window", ix, iy, s, tok.ic);
-            let name = ui.fit_text(12.5, a, r.w - 44.0);
+            // The app's own icon (loaded as its row first shows), else a window.
+            let s = ui.px(16.0);
+            let (ix, iy) = (ui.px(r.x + 7.5), ui.px(r.y + r.h / 2.0) - s / 2.0);
+            let glyph = ui.px(15.0);
+            match self.pics.running(a, s as u32) {
+                Some(img) => blit(ui, img, ix, iy, false),
+                None => crate::icon_path::draw_icon(&mut ui.fb, "window", ix, iy, glyph, tok.ic),
+            }
+            let name = ui.fit_text(12.5, &a.name, r.w - 44.0);
             ui.text_at(12.5, &name, ui.px(r.x + 32.0), ui.px(r.y + r.h / 2.0), tok.tx, false);
         }
         let bar = FRect { x: card.x + pad, y: card.y1() - pad - CTL, w: inner, h: CTL };
@@ -1391,7 +1397,7 @@ mod tests {
         rail(&mut s, 1);
         click(&mut s, "app_pick");
         assert!(s.page.modal.is_some());
-        s.page.modal.as_mut().unwrap().apps = (0..30).map(|i| format!("App {i:02}")).collect();
+        s.page.modal.as_mut().unwrap().apps = (0..30).map(|i| format!("App {i:02}").as_str().into()).collect();
         s.frame();
         s.save("settings-app-picker");
         s.wheel(-240, 390.0, 280.0);

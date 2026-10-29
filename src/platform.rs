@@ -242,16 +242,30 @@ pub fn open_in_editor(p: &Path) {
 }
 
 /// Names of apps running right now, for the "links from app" picker.
-pub fn running_apps() -> Vec<String> {
-    let mut names = running_apps_raw();
-    names.retain(|n| !n.is_empty() && !n.eq_ignore_ascii_case(APP_NAME) && n != "waypoint");
-    names.sort_by_key(|n| n.to_lowercase());
-    names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-    names
+pub fn running_apps() -> Vec<RunningApp> {
+    let mut apps = running_apps_raw();
+    apps.retain(|a| !a.name.is_empty() && !a.name.eq_ignore_ascii_case(APP_NAME) && a.name != "waypoint");
+    apps.sort_by_key(|a| a.name.to_lowercase());
+    apps.dedup_by(|a, b| a.name.eq_ignore_ascii_case(&b.name));
+    apps
+}
+
+/// A running app: its name (as `source_app` names apps) and its program
+/// (the exe, or the .app bundle on macOS), for its icon.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RunningApp {
+    pub name: String,
+    pub path: PathBuf,
+}
+
+impl From<&str> for RunningApp {
+    fn from(name: &str) -> RunningApp {
+        RunningApp { name: name.into(), path: PathBuf::new() }
+    }
 }
 
 #[cfg(windows)]
-fn running_apps_raw() -> Vec<String> {
+fn running_apps_raw() -> Vec<RunningApp> {
     use crate::win32::{BOOL, HWND, LPARAM};
     use crate::win32::{
         EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible,
@@ -272,11 +286,14 @@ fn running_apps_raw() -> Vec<String> {
     }
     let mut pids: Vec<u32> = Vec::new();
     unsafe { EnumWindows(Some(each), &mut pids as *mut Vec<u32> as LPARAM) };
-    pids.into_iter().filter_map(process_name).collect()
+    pids.into_iter()
+        .filter_map(process_path)
+        .filter_map(|path| Some(RunningApp { name: path.file_stem()?.to_string_lossy().to_string(), path }))
+        .collect()
 }
 
 #[cfg(windows)]
-fn process_name(pid: u32) -> Option<String> {
+fn process_path(pid: u32) -> Option<PathBuf> {
     use crate::win32::CloseHandle;
     use crate::win32::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -293,13 +310,12 @@ fn process_name(pid: u32) -> Option<String> {
         if ok == 0 {
             return None;
         }
-        let path = String::from_utf16_lossy(&buf[..len as usize]);
-        Some(Path::new(&path).file_stem()?.to_string_lossy().to_string())
+        Some(PathBuf::from(String::from_utf16_lossy(&buf[..len as usize])))
     }
 }
 
 #[cfg(target_os = "macos")]
-fn running_apps_raw() -> Vec<String> {
+fn running_apps_raw() -> Vec<RunningApp> {
     // GUI apps live inside .app bundles; name them by the bundle.
     let Ok(out) = std::process::Command::new("/bin/ps").args(["-axo", "comm="]).output() else {
         return vec![];
@@ -309,14 +325,15 @@ fn running_apps_raw() -> Vec<String> {
         .filter_map(|l| {
             let i = l.find(".app/Contents/MacOS/")?;
             let bundle = &l[..i];
-            Some(bundle.rsplit('/').next()?.to_string())
+            let name = bundle.rsplit('/').next()?.to_string();
+            Some(RunningApp { name, path: PathBuf::from(format!("{bundle}.app")) })
         })
-        .filter(|n| !n.contains("Helper"))
+        .filter(|a| !a.name.contains("Helper"))
         .collect()
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn running_apps_raw() -> Vec<String> {
+fn running_apps_raw() -> Vec<RunningApp> {
     use std::os::unix::fs::MetadataExt;
     let me = std::fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(0);
     let Ok(dir) = std::fs::read_dir("/proc") else {
@@ -332,7 +349,7 @@ fn running_apps_raw() -> Vec<String> {
             const NOISE: &[&str] = &["sh", "bash", "dash", "zsh", "fish", "dbus-daemon", "systemd", "pipewire",
                 "wireplumber", "gvfsd", "at-spi-bus-launcher", "at-spi2-registryd", "xdg-desktop-portal",
                 "xdg-document-portal", "xdg-permission-store", "ssh-agent", "gpg-agent"];
-            (!NOISE.contains(&name.as_str()) && !exe.starts_with("/usr/libexec")).then_some(name)
+            (!NOISE.contains(&name.as_str()) && !exe.starts_with("/usr/libexec")).then_some(RunningApp { name, path: exe })
         })
         .collect()
 }

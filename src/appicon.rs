@@ -103,6 +103,28 @@ pub fn app(name: &str, px: u32) -> Option<Img> {
     }
 }
 
+/// The icon of a running app (`path` as `running_apps` found it).
+pub fn running(name: &str, path: &Path, px: u32) -> Option<Img> {
+    #[cfg(windows)]
+    {
+        let _ = name;
+        win::exe_icon(path, px)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = name;
+        mac::file_icon(path, px)
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let mut names = vec![name.to_string(), name.to_lowercase()];
+        if let Some(stem) = path.file_name() {
+            names.push(stem.to_string_lossy().into_owned());
+        }
+        linux::theme_named(&names, px)
+    }
+}
+
 // ---------------------------------------------------------------- Windows
 
 #[cfg(windows)]

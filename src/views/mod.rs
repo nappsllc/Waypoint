@@ -334,6 +334,15 @@ impl Pics {
         self.cache.entry(key).or_insert_with(|| crate::appicon::app(name, px * 2).map(|i| crate::appicon::resample(&i, px))).as_ref()
     }
 
+    /// A running app's icon (the app chooser), by its program.
+    fn running(&mut self, app: &crate::platform::RunningApp, px: u32) -> Option<&Img> {
+        let key = format!("r{px}:{}:{}", app.name, app.path.display());
+        self.cache
+            .entry(key)
+            .or_insert_with(|| crate::appicon::running(&app.name, &app.path, px * 2).map(|i| crate::appicon::resample(&i, px)))
+            .as_ref()
+    }
+
     /// Waypoint's own icon.
     fn logo(&mut self, px: u32) -> Option<&Img> {
         let key = format!("logo{px}");
