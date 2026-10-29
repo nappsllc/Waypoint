@@ -108,11 +108,17 @@ pub fn running(name: &str, path: &Path, px: u32) -> Option<Img> {
     #[cfg(windows)]
     {
         let _ = name;
+        if path.as_os_str().is_empty() {
+            return None;
+        }
         win::exe_icon(path, px)
     }
     #[cfg(target_os = "macos")]
     {
         let _ = name;
+        if path.as_os_str().is_empty() {
+            return None;
+        }
         mac::file_icon(path, px)
     }
     #[cfg(all(unix, not(target_os = "macos")))]

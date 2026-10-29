@@ -347,7 +347,7 @@ fn specs() -> Vec<Spec> {
 
 /// Where Windows says `name` is installed (`App Paths`).
 #[cfg(windows)]
-fn app_path(name: &str) -> Option<PathBuf> {
+pub(crate) fn app_path(name: &str) -> Option<PathBuf> {
     use crate::win32::reg::*;
     let key = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{name}");
     [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|hive| {

@@ -9,6 +9,7 @@ use crate::ui::TextState;
 use crate::ui::controls::wrap;
 use crate::update::{self, Release};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -88,6 +89,8 @@ struct Settings {
     focus_next: Option<String>,
     close: bool,
     pics: Pics,
+    /// "App is" rules' programs, by lowercase name (kept in app-paths.txt).
+    app_paths: HashMap<String, Option<PathBuf>>,
     upd: Arc<Mutex<Upd>>,
     upd_seen: Upd,
     upd_kind: update::Kind,
@@ -119,10 +122,40 @@ impl Settings {
             focus_next: None,
             close: false,
             pics: Pics::default(),
+            app_paths: load_app_paths(),
             upd: Arc::new(Mutex::new(Upd::Idle)),
             upd_seen: Upd::Idle,
             upd_kind: update::Kind::now(),
         }
+    }
+
+    /// An "App is" rule's program, for its icon. Found once (the app
+    /// running, or installed) and remembered, so it shows when the app is
+    /// closed too.
+    fn app_program(&mut self, name: &str) -> Option<PathBuf> {
+        let key = name.to_lowercase();
+        if let Some(p) = self.app_paths.get(&key) {
+            return p.clone();
+        }
+        let found = crate::platform::program_of(name);
+        self.app_paths.insert(key, found.clone());
+        if found.is_some() {
+            let text: String = self.app_paths.iter().filter_map(|(k, p)| Some(format!("{k}\t{}\n", p.as_ref()?.display()))).collect();
+            let _ = std::fs::create_dir_all(config::dir());
+            let _ = std::fs::write(config::dir().join(APP_PATHS), text);
+        }
+        found
+    }
+
+    /// The glyph a rule's field leads with, and the picture over it.
+    fn rule_icon(&mut self, r: &Rule, px: u32) -> Option<(&'static str, Option<Img>)> {
+        if r.kind != RuleKind::Source {
+            return None;
+        }
+        let path = self.app_program(&r.pattern.trim().to_lowercase());
+        // (Linux finds the icon by the app's name alone.)
+        let app = crate::platform::RunningApp { name: r.pattern.trim().to_string(), path: path.unwrap_or_default() };
+        Some(("window", self.pics.running(&app, px).cloned()))
     }
 
     fn upd(&self) -> Upd {
@@ -925,6 +958,7 @@ impl Settings {
                 continue;
             }
             any = true;
+            let lead = self.rule_icon(r, ui.px(16.0) as u32);
             hrow(ui, |ui| {
                 ui.switch(&format!("rule_on{i}"), &mut r.enabled, tok);
                 let mut k = RuleKind::ALL.iter().position(|kind| *kind == r.kind).unwrap_or(0);
@@ -934,7 +968,11 @@ impl Settings {
                 let free = ui.row_free() - DEL_W - ui.lay.gap;
                 ui.width(free);
                 ui.placeholder = Some(r.kind.example());
+                ui.field_icon = lead.as_ref().map(|l| l.0);
                 self.field(ui, &format!("rule{i}"), &mut r.pattern);
+                if let Some((_, Some(img))) = &lead {
+                    field_picture(ui, img);
+                }
                 if del(ui, tok, &format!("rule_del{i}")) {
                     gone = Some(i);
                 }
@@ -1100,6 +1138,27 @@ impl Settings {
             }
         }
     }
+}
+
+/// Where "App is" rules' programs are remembered (name, a tab, the path).
+const APP_PATHS: &str = "app-paths.txt";
+
+fn load_app_paths() -> HashMap<String, Option<PathBuf>> {
+    let text = std::fs::read_to_string(config::dir().join(APP_PATHS)).unwrap_or_default();
+    text.lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(k, p)| (k.to_string(), Some(PathBuf::from(p))))
+        .collect()
+}
+
+/// `img` over the glyph the text field just drawn leads with.
+fn field_picture(ui: &mut Ui, img: &Img) {
+    let r = ui.last_alloc;
+    let s = ui.px(16.0);
+    let (x, y) = (r.x + ui.px(10.0), (r.y + (r.h - s) / 2.0).round());
+    let bg = ui.field_fill.unwrap_or(ui.theme.field_bg);
+    ui.fb.fill_rect(x as i32 - 1, y as i32 - 1, s as i32 + 2, s as i32 + 2, bg);
+    blit(ui, img, x, y, false);
 }
 
 /// Show Settings until it is closed.

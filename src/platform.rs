@@ -250,6 +250,32 @@ pub fn running_apps() -> Vec<RunningApp> {
     apps
 }
 
+/// The program of the app an "App is" rule names: a running copy's, else
+/// where it is installed (App Paths on Windows, the Applications folders
+/// on macOS). None for a pattern, or when it can't be found.
+pub fn program_of(name: &str) -> Option<PathBuf> {
+    if name.is_empty() || name.contains(['*', '?']) {
+        return None;
+    }
+    if let Some(a) = running_apps().into_iter().find(|a| a.name.eq_ignore_ascii_case(name)) {
+        return Some(a.path);
+    }
+    #[cfg(windows)]
+    {
+        crate::browsers::app_path(&format!("{name}.exe"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = crate::dirs::home_dir().unwrap_or_default();
+        let dirs = [PathBuf::from("/Applications"), "/System/Applications".into(), home.join("Applications")];
+        dirs.iter().map(|d| d.join(format!("{name}.app"))).find(|p| p.exists())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        None
+    }
+}
+
 /// A running app: its name (as `source_app` names apps) and its program
 /// (the exe, or the .app bundle on macOS), for its icon.
 #[derive(Clone, Debug, Default, PartialEq)]
