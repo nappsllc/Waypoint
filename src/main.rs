@@ -204,6 +204,15 @@ fn main() {
         #[cfg(target_os = "macos")]
         None => mac::run_agent(),
         #[cfg(not(target_os = "macos"))]
-        None => views::run_home(),
+        None => {
+            // The Store build's startup task starts us at sign-in, with no
+            // arguments: that start is the tray icon's.
+            #[cfg(windows)]
+            if win32::package_aumid().is_some() && win32::started_by_startup_task() {
+                tray::run();
+                return;
+            }
+            views::run_home()
+        }
     }
 }

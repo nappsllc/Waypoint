@@ -64,6 +64,67 @@ unsafe extern "system" {
 #[link(name = "shell32")]
 unsafe extern "system" {
     pub fn SHChangeNotify(event: i32, flags: u32, a: *const c_void, b: *const c_void);
+    pub fn ShellExecuteW(hwnd: HWND, op: *const u16, file: *const u16, params: *const u16, dir: *const u16, show: i32) -> isize;
+}
+
+pub const SW_SHOWNORMAL: i32 = 1;
+
+#[link(name = "runtimeobject")]
+unsafe extern "system" {
+    fn RoInitialize(kind: i32) -> i32;
+    fn RoUninitialize();
+    fn RoGetActivationFactory(class: *mut c_void, iid: *const Guid, factory: *mut *mut c_void) -> i32;
+    fn WindowsCreateString(s: *const u16, len: u32, out: *mut *mut c_void) -> i32;
+    fn WindowsDeleteString(s: *mut c_void) -> i32;
+}
+
+#[repr(C)]
+struct Guid(u32, u16, u16, [u8; 8]);
+
+/// Whether the Store build's startup task started this process (at sign-in):
+/// `AppInstance.GetActivatedEventArgs().Kind == StartupTask`, called through
+/// the Windows Runtime by hand. Any failure reads as no.
+pub fn started_by_startup_task() -> bool {
+    // On a thread of its own, so this thread's COM apartment stays as it was.
+    std::thread::spawn(|| unsafe {
+        const IAPP_INSTANCE_STATICS: Guid = Guid(0x9d11e77f, 0x9ea6, 0x47af, [0xa6, 0xec, 0x46, 0x78, 0x4c, 0x5b, 0xa2, 0x54]);
+        const STARTUP_TASK: i32 = 1020;
+        const RO_INIT_MULTITHREADED: i32 = 1;
+        // A WinRT object's vtable: IUnknown (0-2), IInspectable (3-5), then its own.
+        let slot = |obj: *mut c_void, i: usize| *(*(obj as *const *const *const c_void)).add(i);
+        let release = |obj: *mut c_void| {
+            let f: unsafe extern "system" fn(*mut c_void) -> u32 = std::mem::transmute(slot(obj, 2));
+            f(obj);
+        };
+        if RoInitialize(RO_INIT_MULTITHREADED) < 0 {
+            return false;
+        }
+        let name: Vec<u16> = "Windows.ApplicationModel.AppInstance".encode_utf16().collect();
+        let mut class = std::ptr::null_mut();
+        let mut statics = std::ptr::null_mut();
+        let mut kind = 0;
+        if WindowsCreateString(name.as_ptr(), name.len() as u32, &mut class) >= 0 {
+            if RoGetActivationFactory(class, &IAPP_INSTANCE_STATICS, &mut statics) >= 0 && !statics.is_null() {
+                // IAppInstanceStatics: RecommendedInstance (6), GetActivatedEventArgs (7).
+                let get: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32 = std::mem::transmute(slot(statics, 7));
+                let mut args = std::ptr::null_mut();
+                if get(statics, &mut args) >= 0 && !args.is_null() {
+                    // IActivatedEventArgs: Kind (6).
+                    let get_kind: unsafe extern "system" fn(*mut c_void, *mut i32) -> i32 = std::mem::transmute(slot(args, 6));
+                    if get_kind(args, &mut kind) < 0 {
+                        kind = 0;
+                    }
+                    release(args);
+                }
+                release(statics);
+            }
+            WindowsDeleteString(class);
+        }
+        RoUninitialize();
+        kind == STARTUP_TASK
+    })
+    .join()
+    .unwrap_or(false)
 }
 
 /// The app's AppUserModelID when it runs from its MSIX package (the Store

@@ -29,6 +29,13 @@
         <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
       </uap:VisualElements>
       <Extensions>
+        <!-- The tray icon at login (Settings > Keep in tray): a Store app's
+             Run key stays inside its package, so a startup task starts it,
+             with no arguments; main.rs tells that start from the others and
+             runs the icon, which leaves at once while the setting is off. -->
+        <desktop:Extension Category="windows.startupTask" Executable="waypoint.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="WaypointTray" Enabled="true" DisplayName="Waypoint" />
+        </desktop:Extension>
         <uap3:Extension Category="windows.appExecutionAlias" Executable="waypoint.exe" EntryPoint="Windows.FullTrustApplication">
           <uap3:AppExecutionAlias>
             <desktop:ExecutionAlias Alias="waypoint.exe" />
@@ -62,20 +69,6 @@
             </uap:SupportedFileTypes>
           </uap3:FileTypeAssociation>
         </uap3:Extension>
-      </Extensions>
-    </Application>
-    <!-- The tray icon at login (Settings > Keep in tray). A Store app can't
-         use the Run key (its registry writes stay in the package), so a
-         startup task starts this entry; it leaves at once when the setting
-         is off. Not shown in Start. -->
-    <Application Id="Tray" Executable="waypoint.exe" EntryPoint="Windows.FullTrustApplication" uap10:Parameters="--tray">
-      <uap:VisualElements DisplayName="Waypoint" Description="Open every link in the right browser and profile"
-        BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png"
-        Square44x44Logo="Assets\Square44x44Logo.png" AppListEntry="none" />
-      <Extensions>
-        <desktop:Extension Category="windows.startupTask" Executable="waypoint.exe" EntryPoint="Windows.FullTrustApplication">
-          <desktop:StartupTask TaskId="WaypointTray" Enabled="true" DisplayName="Waypoint" />
-        </desktop:Extension>
       </Extensions>
     </Application>
   </Applications>
