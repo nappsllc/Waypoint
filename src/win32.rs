@@ -95,7 +95,6 @@ pub mod reg {
         fn RegDeleteTreeW(k: HKEY, sub: *const u16) -> i32;
         fn RegDeleteValueW(k: HKEY, name: *const u16) -> i32;
         fn RegEnumKeyExW(k: HKEY, i: u32, name: *mut u16, len: *mut u32, r: *mut u32, class: *mut u16, clen: *mut u32, time: *mut c_void) -> i32;
-        fn RegEnumValueW(k: HKEY, i: u32, name: *mut u16, len: *mut u32, r: *mut u32, kind: *mut u32, data: *mut u8, dlen: *mut u32) -> i32;
         fn RegCloseKey(k: HKEY) -> i32;
     }
 
@@ -216,22 +215,6 @@ pub mod reg {
                 out.push(Ok(String::from_utf16_lossy(&buf[..len as usize])));
             }
             out.into_iter()
-        }
-
-        /// The names of the values.
-        pub fn enum_values(&self) -> Vec<String> {
-            let mut out = Vec::new();
-            for i in 0.. {
-                let mut buf = vec![0u16; 16384];
-                let mut len = buf.len() as u32;
-                let (r, kind, data, dlen) = (std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
-                let rc = unsafe { RegEnumValueW(self.h, i, buf.as_mut_ptr(), &mut len, r, kind, data, dlen) };
-                if rc != 0 {
-                    break;
-                }
-                out.push(String::from_utf16_lossy(&buf[..len as usize]));
-            }
-            out
         }
     }
 }

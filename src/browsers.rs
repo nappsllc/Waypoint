@@ -434,17 +434,34 @@ fn store_browsers(out: &mut Vec<Target>) {
     use crate::win32::reg::*;
     let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else { return };
     let aliases = local.join(r"Microsoft\WindowsApps");
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let Ok(apps) = hkcu.open_subkey(r"Software\RegisteredApplications") else { return };
-    for name in apps.enum_values() {
-        let Ok(path) = apps.get_value::<String, _>(&name) else { continue };
-        let Some(family) = package_family(&path) else { continue };
-        // Each update leaves the old version's entry behind, pointing at
-        // a key that is gone.
-        let Ok(caps) = hkcu.open_subkey(&path) else { continue };
-        if caps.open_subkey("URLAssociations").and_then(|k| k.get_value::<String, _>("https")).is_err() {
+    // Only a package with an app alias can be handed a link; its folder
+    // under WindowsApps is named after its family.
+    let Ok(dirs) = std::fs::read_dir(&aliases) else { return };
+    let families: Vec<String> = dirs
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    // The installed packages' own keys. (RegisteredApplications also lists
+    // every version an update left behind, and can take seconds to read.)
+    let Ok(repo) = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages")
+    else {
+        return;
+    };
+    for full in repo.enum_keys().flatten() {
+        let Some(family) = package_family(&full) else { continue };
+        if !families.iter().any(|f| f.eq_ignore_ascii_case(&family)) {
             continue;
         }
+        let Ok(pkg) = repo.open_subkey(&full) else { continue };
+        let Some(caps) = pkg.enum_keys().flatten().find_map(|app| {
+            let caps = pkg.open_subkey(format!(r"{app}\Capabilities")).ok()?;
+            caps.open_subkey("URLAssociations").and_then(|k| k.get_value::<String, _>("https")).ok()?;
+            Some(caps)
+        }) else {
+            continue;
+        };
         let Some(exe) = store_alias(&aliases, &family) else { continue };
         let lower = exe.to_string_lossy().to_lowercase();
         let id = format!("store:{}", family.to_lowercase());
@@ -469,13 +486,10 @@ fn store_browsers(out: &mut Vec<Target>) {
     }
 }
 
-/// `Mozilla.Firefox_n80bbvh6b1yt2` from a capabilities key under
-/// `...\AppModel\Repository\Packages\Mozilla.Firefox_158.0.1.0_x64__n80bbvh6b1yt2\App\Capabilities`.
+/// `Mozilla.Firefox_n80bbvh6b1yt2` from the package full name
+/// `Mozilla.Firefox_158.0.1.0_x64__n80bbvh6b1yt2`.
 #[cfg(windows)]
-fn package_family(path: &str) -> Option<String> {
-    let lower = path.to_ascii_lowercase();
-    let at = lower.find(r"\appmodel\repository\packages\")? + r"\AppModel\Repository\Packages\".len();
-    let full = path[at..].split('\\').next()?;
+fn package_family(full: &str) -> Option<String> {
     let (name, publisher) = (full.split('_').next()?, full.rsplit_once("__")?.1);
     (!name.is_empty() && !publisher.is_empty()).then(|| format!("{name}_{publisher}"))
 }
@@ -632,9 +646,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn finds_store_packages_by_family() {
-        let key = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages\Mozilla.Firefox_158.0.1.0_x64__n80bbvh6b1yt2\App\Capabilities";
-        assert_eq!(package_family(key).as_deref(), Some("Mozilla.Firefox_n80bbvh6b1yt2"));
-        assert_eq!(package_family(r"Software\Clients\StartMenuInternet\Brave\Capabilities"), None);
+        assert_eq!(package_family("Mozilla.Firefox_158.0.1.0_x64__n80bbvh6b1yt2").as_deref(), Some("Mozilla.Firefox_n80bbvh6b1yt2"));
+        assert_eq!(package_family("Brave"), None);
 
         let aliases = std::env::temp_dir().join(format!("bp-alias-{}", std::process::id()));
         std::fs::create_dir_all(aliases.join("TheBrowserCompany.Arc_ttt1ap7aakyb4")).unwrap();
