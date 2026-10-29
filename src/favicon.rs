@@ -180,28 +180,55 @@ fn ico_entry(e: &[u8]) -> Option<Img> {
         let p = crate::pngfile::decode(e).ok()?;
         return Some(Img { w: p.w, h: p.h, rgba: p.rgba });
     }
-    // BITMAPINFOHEADER: 32 bits, no compression; height counts the mask too.
+    // BITMAPINFOHEADER, uncompressed: 1, 4 or 8 bits through a palette, or
+    // 24 or 32 bits of colour. The height counts the mask below it too.
     let i32_at = |i: usize| Some(i32::from_le_bytes(e.get(i..i + 4)?.try_into().ok()?));
     let header = i32_at(0)? as usize;
     let (w, h) = (i32_at(4)?, i32_at(8)? / 2);
-    let bits = u16::from_le_bytes(e.get(14..16)?.try_into().ok()?);
-    if !(1..=256).contains(&w) || !(1..=256).contains(&h) || bits != 32 || i32_at(16)? != 0 {
+    let bits = u16::from_le_bytes(e.get(14..16)?.try_into().ok()?) as usize;
+    if !(1..=256).contains(&w) || !(1..=256).contains(&h) || ![1, 4, 8, 24, 32].contains(&bits) || i32_at(16)? != 0 {
         return None;
     }
     let (w, h) = (w as usize, h as usize);
-    let px = e.get(header..header + w * h * 4)?;
+    let colors = match (bits, i32_at(32)?) {
+        (24 | 32, _) => 0,
+        (_, 0) => 1 << bits,
+        (_, n) => (n as usize).min(1 << bits),
+    };
+    let palette = e.get(header..header + colors * 4)?;
+    // Rows bottom to top, each padded to 4 bytes; then the 1-bit mask
+    // (1: see-through) the same way.
+    let stride = (w * bits).div_ceil(32) * 4;
+    let pixels = e.get(header + colors * 4..header + colors * 4 + stride * h)?;
+    let mask_stride = w.div_ceil(32) * 4;
+    let mask = e.get(header + colors * 4 + stride * h..).filter(|m| m.len() >= mask_stride * h);
     let mut rgba = vec![0u8; w * h * 4];
-    // Rows bottom to top, BGRA.
     for y in 0..h {
+        let row = &pixels[(h - 1 - y) * stride..][..stride];
         for x in 0..w {
-            let s = ((h - 1 - y) * w + x) * 4;
+            let bgra: [u8; 4] = match bits {
+                32 => row[x * 4..x * 4 + 4].try_into().ok()?,
+                24 => [row[x * 3], row[x * 3 + 1], row[x * 3 + 2], 255],
+                _ => {
+                    let (byte, shift) = (x * bits / 8, 8 - bits - (x * bits % 8));
+                    let i = ((row[byte] >> shift) as usize) & ((1 << bits) - 1);
+                    let c = palette.get(i * 4..i * 4 + 3)?;
+                    [c[0], c[1], c[2], 255]
+                }
+            };
             let d = (y * w + x) * 4;
-            rgba[d..d + 4].copy_from_slice(&[px[s + 2], px[s + 1], px[s], px[s + 3]]);
+            rgba[d..d + 4].copy_from_slice(&[bgra[2], bgra[1], bgra[0], bgra[3]]);
         }
     }
-    // Old icons leave alpha at 0 everywhere: then they are opaque.
-    if rgba.chunks(4).all(|p| p[3] == 0) {
-        rgba.chunks_mut(4).for_each(|p| p[3] = 255);
+    // Only 32 bits carry alpha; when they don't (all 0), or below 32, the
+    // mask says what shows.
+    if bits < 32 || rgba.chunks(4).all(|p| p[3] == 0) {
+        for y in 0..h {
+            for x in 0..w {
+                let clear = mask.is_some_and(|m| m[(h - 1 - y) * mask_stride + x / 8] & (0x80 >> (x % 8)) != 0);
+                rgba[(y * w + x) * 4 + 3] = if clear { 0 } else { 255 };
+            }
+        }
     }
     Some(Img { w: w as u32, h: h as u32, rgba })
 }
@@ -273,6 +300,64 @@ mod tests {
         e
     }
 
+    /// A paletted entry: `bits` per pixel, `idx` picks each pixel's colour
+    /// from `pal` (BGR), and `clear` marks the see-through ones.
+    fn bmp_pal(w: usize, bits: usize, pal: &[[u8; 3]], idx: impl Fn(usize, usize) -> usize, clear: impl Fn(usize, usize) -> bool) -> Vec<u8> {
+        let mut e = Vec::new();
+        for v in [40, w as i32, w as i32 * 2] {
+            e.extend(v.to_le_bytes());
+        }
+        e.extend(1u16.to_le_bytes());
+        e.extend((bits as u16).to_le_bytes());
+        e.extend([0u8; 16]);
+        e.extend((pal.len() as u32).to_le_bytes());
+        e.extend([0u8; 4]);
+        pal.iter().for_each(|c| e.extend([c[0], c[1], c[2], 0]));
+        let stride = (w * bits).div_ceil(32) * 4;
+        let mask_stride = w.div_ceil(32) * 4;
+        // Bottom row first.
+        for y in (0..w).rev() {
+            let mut row = vec![0u8; stride];
+            for x in 0..w {
+                row[x * bits / 8] |= (idx(x, y) as u8) << (8 - bits - x * bits % 8);
+            }
+            e.extend(row);
+        }
+        for y in (0..w).rev() {
+            let mut row = vec![0u8; mask_stride];
+            for x in 0..w {
+                if clear(x, y) {
+                    row[x / 8] |= 0x80 >> (x % 8);
+                }
+            }
+            e.extend(row);
+        }
+        e
+    }
+
+    #[test]
+    fn paletted_entries_decode_with_their_mask() {
+        let pal = [[0, 0, 255], [0, 255, 0], [255, 0, 0]];
+        for bits in [1, 4, 8] {
+            let n = if bits == 1 { 2 } else { 3 };
+            // Colour by column; the top-left pixel see-through.
+            let e = bmp_pal(16, bits, &pal[..n], |x, _| x % n, |x, y| x == 0 && y == 0);
+            let i = decode(&ico(&[e])).unwrap_or_else(|| panic!("{bits} bits"));
+            let at = |x: usize, y: usize| &i.rgba[(y * 16 + x) * 4..][..4];
+            assert_eq!(at(0, 0)[3], 0, "{bits} bits: masked");
+            assert_eq!(at(0, 1), &[255, 0, 0, 255][..], "{bits} bits: palette 0, red");
+            assert_eq!(at(1, 1), &[0, 255, 0, 255][..], "{bits} bits: palette 1");
+            if n == 3 {
+                assert_eq!(at(2, 5), &[0, 0, 255, 255][..], "{bits} bits: palette 2");
+            }
+        }
+        // The bottom row is stored first: a colour by row lands right side up.
+        let e = bmp_pal(8, 8, &pal, |_, y| usize::from(y == 0), |_, _| false);
+        let i = decode(&ico(&[e])).unwrap();
+        assert_eq!(&i.rgba[..4], &[0, 255, 0, 255][..]);
+        assert_eq!(&i.rgba[8 * 4..8 * 4 + 4], &[255, 0, 0, 255][..]);
+    }
+
     #[test]
     fn pngs_and_ico_entries_decode() {
         let p = decode(&png(4, [1, 2, 3, 255])).unwrap();
@@ -283,10 +368,10 @@ mod tests {
         // Of a 16 px bitmap and a 32 px PNG, the 32 px one.
         let best = decode(&ico(&[bmp32(16, [0, 0, 0, 255]), png(32, [9, 9, 9, 255])])).unwrap();
         assert_eq!(best.w, 32);
-        // An 8-bit bitmap, or anything else, isn't read.
-        let mut eight = bmp32(16, [0; 4]);
-        eight[14] = 8;
-        assert!(decode(&ico(&[eight])).is_none());
+        // A 16-bit bitmap, or anything else, isn't read.
+        let mut sixteen = bmp32(16, [0; 4]);
+        sixteen[14] = 16;
+        assert!(decode(&ico(&[sixteen])).is_none());
         assert!(decode(b"GIF89a").is_none());
         assert!(decode(&[0, 0, 1, 0, 9, 0]).is_none(), "entries past the end");
     }
