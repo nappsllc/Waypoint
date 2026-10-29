@@ -91,6 +91,8 @@ struct Settings {
     pics: Pics,
     /// "App is" rules' programs, by lowercase name (kept in app-paths.txt).
     app_paths: HashMap<String, Option<PathBuf>>,
+    /// Site icon fetches seen finished (`favicon::FETCHED`).
+    fetched: u64,
     upd: Arc<Mutex<Upd>>,
     upd_seen: Upd,
     upd_kind: update::Kind,
@@ -123,6 +125,7 @@ impl Settings {
             close: false,
             pics: Pics::default(),
             app_paths: load_app_paths(),
+            fetched: 0,
             upd: Arc::new(Mutex::new(Upd::Idle)),
             upd_seen: Upd::Idle,
             upd_kind: update::Kind::now(),
@@ -150,7 +153,8 @@ impl Settings {
     /// The glyph a rule's field leads with, and the picture over it.
     fn rule_icon(&mut self, r: &Rule, px: u32) -> Option<(&'static str, Option<Img>)> {
         if r.kind != RuleKind::Source {
-            return None;
+            let host = crate::favicon::host_of(r.kind, &r.pattern)?;
+            return Some(("globe", self.pics.site(&host, px).cloned()));
         }
         let path = self.app_program(&r.pattern.trim().to_lowercase());
         // (Linux finds the icon by the app's name alone.)
@@ -468,6 +472,12 @@ impl Page for Settings {
             let d = crate::platform::is_default();
             again |= d != self.is_default;
             self.is_default = d;
+        }
+        // A site icon arrived.
+        let fetched = crate::favicon::FETCHED.load(std::sync::atomic::Ordering::SeqCst);
+        if fetched != self.fetched {
+            self.fetched = fetched;
+            again = true;
         }
         if self.live.is_some_and(|t| t.elapsed() >= Duration::from_secs(1)) {
             self.live = None;

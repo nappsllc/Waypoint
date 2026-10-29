@@ -12,6 +12,7 @@ mod config;
 #[allow(dead_code)]
 mod dbus;
 mod dirs;
+mod favicon;
 mod json;
 mod launch;
 #[cfg(target_os = "macos")]

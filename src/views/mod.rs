@@ -343,6 +343,14 @@ impl Pics {
             .as_ref()
     }
 
+    /// A rule's site icon, once it is here (looked for again after each
+    /// finished fetch).
+    fn site(&mut self, host: &str, px: u32) -> Option<&Img> {
+        let n = crate::favicon::FETCHED.load(std::sync::atomic::Ordering::SeqCst);
+        let key = format!("s{px}:{n}:{host}");
+        self.cache.entry(key).or_insert_with(|| crate::favicon::icon(host).map(|i| crate::appicon::resample(&i, px))).as_ref()
+    }
+
     /// Waypoint's own icon.
     fn logo(&mut self, px: u32) -> Option<&Img> {
         let key = format!("logo{px}");

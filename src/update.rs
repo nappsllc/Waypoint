@@ -247,6 +247,21 @@ pub(crate) fn download(url: &str, dest: &Path) -> Result<(), String> {
     run(c).map(drop)
 }
 
+/// A small file from a web site (a rule's site icon): HTTPS only, at most
+/// `max` bytes, within 5 s.
+pub(crate) fn fetch(url: &str, max: u64) -> Result<Vec<u8>, String> {
+    if !url.starts_with("https://") || url.len() > 512 || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(tr!("update.err.address").into());
+    }
+    let mut c = curl();
+    c.args(HTTPS_ONLY).args(["--max-time", "5", "--max-filesize", &max.to_string(), "-A", USER_AGENT, url]);
+    let body = run(c)?;
+    if body.len() as u64 > max {
+        return Err(format!("{url}: over {max} bytes"));
+    }
+    Ok(body)
+}
+
 /// The latest release (`Ok(None)`: none is published yet).
 pub fn latest() -> Result<Option<Release>, String> {
     #[cfg(debug_assertions)]
