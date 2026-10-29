@@ -119,18 +119,30 @@ pub fn cached(tag: &str, size: usize, sha256: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
+/// Why a language's file could not be had.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Fail {
+    /// This version's release has no file for it.
+    NotPublished,
+    /// The release's file is not the one this build was made with.
+    Different,
+    Other(String),
+}
+
 /// Download language `tag`'s file from this version's release into the
 /// cache: written beside it, checked, then renamed over it.
-pub fn download(tag: &str, size: usize, sha256: &str) -> Result<(), String> {
+pub fn download(tag: &str, size: usize, sha256: &str) -> Result<(), Fail> {
     let dest = cache_path(tag);
     let dir = dest.parent().expect("a folder");
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(dir).map_err(|e| Fail::Other(e.to_string()))?;
     let tmp = dir.join(format!("{tag}.txt.{}.part", std::process::id()));
     let url = format!("{}v{}/lang-{tag}.txt", crate::update::DOWNLOAD_PREFIX, env!("CARGO_PKG_VERSION"));
-    let got = crate::update::download(&url, &tmp).and_then(|()| std::fs::read(&tmp).map_err(|e| e.to_string()));
+    let got = crate::update::download(&url, &tmp)
+        .map_err(|e| if e.contains("404") { Fail::NotPublished } else { Fail::Other(e) })
+        .and_then(|()| std::fs::read(&tmp).map_err(|e| Fail::Other(e.to_string())));
     let done = match got {
-        Ok(bytes) if matches(&bytes, size, sha256) => std::fs::rename(&tmp, &dest).map_err(|e| e.to_string()),
-        Ok(_) => Err(crate::tr!("update.err.checksum", name = format!("lang-{tag}.txt"))),
+        Ok(bytes) if matches(&bytes, size, sha256) => std::fs::rename(&tmp, &dest).map_err(|e| Fail::Other(e.to_string())),
+        Ok(_) => Err(Fail::Different),
         Err(e) => Err(e),
     };
     let _ = std::fs::remove_file(&tmp);

@@ -598,13 +598,19 @@ pub fn fetch_wanted(retry: bool) {
     bump();
     std::thread::spawn(move || {
         let r = files::download(k.code, l.size, l.sha256);
-        *k.fetch.lock().unwrap_or_else(|e| e.into_inner()) = match r {
-            Ok(()) => Fetch::Unknown,
-            Err(e) if e.contains("404") => Fetch::Unavailable,
-            Err(e) => Fetch::Failed(e),
-        };
+        *k.fetch.lock().unwrap_or_else(|e| e.into_inner()) = fetch_after(r);
         bump();
     });
+}
+
+/// Where a download leaves a language. A release whose file is not this
+/// build's (a build ahead of its release) has no file for this version either.
+fn fetch_after(r: Result<(), files::Fail>) -> Fetch {
+    match r {
+        Ok(()) => Fetch::Unknown,
+        Err(files::Fail::NotPublished | files::Fail::Different) => Fetch::Unavailable,
+        Err(files::Fail::Other(e)) => Fetch::Failed(e),
+    }
 }
 
 /// Where getting the language in use stands ([`Fetch::Unknown`] once it

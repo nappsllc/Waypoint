@@ -428,12 +428,11 @@ fn files_download_and_check() {
     let real = files::repo("de").unwrap();
     let _ = std::fs::remove_file(files::cache_path("de"));
     // Missing from the release: an error, nothing kept.
-    assert!(files::download("de", de.size, de.sha256).is_err());
+    assert_eq!(files::download("de", de.size, de.sha256), Err(files::Fail::NotPublished));
     assert_eq!(files::cached("de", de.size, de.sha256), None);
     // Changed on the way: refused.
     crate::testenv::serve(&url, real.replace("Sprache", "Sprachx").as_bytes());
-    let e = files::download("de", de.size, de.sha256).unwrap_err();
-    assert!(e.contains("lang-de.txt"), "{e}");
+    assert_eq!(files::download("de", de.size, de.sha256), Err(files::Fail::Different));
     assert_eq!(files::cached("de", de.size, de.sha256), None);
     // The real file: kept, and read from the cache.
     crate::testenv::serve(&url, real.as_bytes());
@@ -442,4 +441,14 @@ fn files_download_and_check() {
     // A cached file that is not the build's is ignored.
     std::fs::write(files::cache_path("de"), "settings.language = X\n").unwrap();
     assert_eq!(files::cached("de", de.size, de.sha256), None);
+}
+
+/// A file missing from the release, or not this build's, reads as "not
+/// available for this version"; anything else is a failed download.
+#[test]
+fn download_failures_map_to_fetch() {
+    assert_eq!(fetch_after(Ok(())), Fetch::Unknown);
+    assert_eq!(fetch_after(Err(files::Fail::NotPublished)), Fetch::Unavailable);
+    assert_eq!(fetch_after(Err(files::Fail::Different)), Fetch::Unavailable);
+    assert_eq!(fetch_after(Err(files::Fail::Other("timed out".into()))), Fetch::Failed("timed out".into()));
 }
