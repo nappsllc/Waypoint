@@ -227,6 +227,14 @@ fn line(ui: &mut Ui, x: f32, y: f32, w: f32, h: f32, c: C4) {
     ui.fb.fill_rect(px, py, pw, ph, c);
 }
 
+/// The hairline between Windows' title bar and a window's content, which
+/// are otherwise the same colour (macOS and Linux title bars draw their own).
+fn title_seam(ui: &mut Ui, w: f32, c: C4) {
+    if cfg!(windows) {
+        line(ui, 0.0, 0.0, w, 1.0, c);
+    }
+}
+
 /// Text centred on `(cx, cy)` (logical px).
 fn text_centered(ui: &mut Ui, size: f32, s: &str, cx: f32, cy: f32, c: C4, bold: bool) {
     let w = ui.text_w(size, s);

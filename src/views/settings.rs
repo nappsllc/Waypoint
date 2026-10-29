@@ -395,6 +395,7 @@ impl Page for Settings {
         self.header(ui, &tok, w);
         self.footer(ui, &tok, w, h);
         self.rail(ui, &tok, h);
+        title_seam(ui, w, tok.sep);
         if self.modal.is_some() {
             ui.enabled = true;
             self.app_picker(ui, &tok, w, h);

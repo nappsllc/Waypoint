@@ -82,6 +82,7 @@ impl Page for Welcome {
         let fy = h - FOOT_H;
         fill_rect(ui, FRect { x: 0.0, y: fy, w, h: FOOT_H }, tok.win);
         line(ui, 0.0, fy, w, 1.0, tok.sep);
+        title_seam(ui, w, tok.sep);
         let bar = FRect { x: PAD, y: fy + (FOOT_H - CTL) / 2.0, w: inner, h: CTL };
         let mut skip = false;
         ui.area(bar, |ui| {
