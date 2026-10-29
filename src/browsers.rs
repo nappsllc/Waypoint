@@ -449,6 +449,7 @@ fn store_browsers(out: &mut Vec<Target>) {
     else {
         return;
     };
+    let own = crate::win32::package_aumid();
     for full in repo.enum_keys().flatten() {
         let Some(family) = package_family(&full) else { continue };
         if !families.iter().any(|f| f.eq_ignore_ascii_case(&family)) {
@@ -463,6 +464,9 @@ fn store_browsers(out: &mut Vec<Target>) {
             continue;
         };
         let Some(exe) = store_alias(&aliases, &family) else { continue };
+        if is_own_package(&family, &exe, own.as_deref()) {
+            continue;
+        }
         let lower = exe.to_string_lossy().to_lowercase();
         let id = format!("store:{}", family.to_lowercase());
         if out.iter().any(|t| t.id == id || t.launch.exe.to_string_lossy().to_lowercase() == lower) {
@@ -484,6 +488,15 @@ fn store_browsers(out: &mut Vec<Target>) {
             picture: None,
         });
     }
+}
+
+/// Waypoint's own package (this one, from its app model id `family!App`,
+/// or another Waypoint package installed beside a plain copy): picking it
+/// would only bring the link back here.
+#[cfg(windows)]
+fn is_own_package(family: &str, alias: &Path, aumid: Option<&str>) -> bool {
+    aumid.and_then(|a| a.split('!').next()).is_some_and(|f| f.eq_ignore_ascii_case(family))
+        || is_us(family, &alias.to_string_lossy())
 }
 
 /// `Mozilla.Firefox_n80bbvh6b1yt2` from the package full name
@@ -641,6 +654,16 @@ mod tests {
         assert!(in_store(Path::new(r"C:\Users\a\AppData\Local\Microsoft\WindowsApps\firefox.exe")));
         assert!(!in_store(Path::new(r"C:\Program Files\Mozilla Firefox\firefox.exe")));
         let _ = std::fs::remove_dir_all(&local);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn leaves_out_our_own_package() {
+        let ours = Path::new(r"C:\Users\a\AppData\Local\Microsoft\WindowsApps\waypoint.exe");
+        let fox = Path::new(r"C:\Users\a\AppData\Local\Microsoft\WindowsApps\firefox.exe");
+        assert!(is_own_package("nappsllc.waypoint.dev_3685br7djnvvc", ours, None), "by its alias");
+        assert!(is_own_package("Nappsllc.Waypoint_x", fox, Some("nappsllc.waypoint_x!Waypoint")), "by our own identity");
+        assert!(!is_own_package("Mozilla.Firefox_n80bbvh6b1yt2", fox, Some("nappsllc.waypoint_x!Waypoint")));
     }
 
     #[cfg(windows)]
