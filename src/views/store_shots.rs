@@ -35,19 +35,61 @@ fn target(id: &str, browser: &str, profile: Option<&str>, email: Option<&str>, c
     }
 }
 
-fn demo() -> (Vec<Target>, Config) {
+/// The demo profiles' names in each language: Personal, Work, Banking,
+/// Research, Private (as people would name their own).
+const NAMES: &[(&str, [&str; 5])] = &[
+    ("en", ["Personal", "Work", "Banking", "Research", "Private"]),
+    ("ar", ["شخصي", "العمل", "البنك", "أبحاث", "خاص"]),
+    ("bg", ["Лично", "Работа", "Банка", "Проучване", "Частно"]),
+    ("cs", ["Osobní", "Práce", "Banka", "Výzkum", "Soukromé"]),
+    ("da", ["Privat", "Arbejde", "Netbank", "Research", "Hemmelig"]),
+    ("de", ["Privat", "Arbeit", "Banking", "Recherche", "Inkognito"]),
+    ("el", ["Προσωπικό", "Εργασία", "Τράπεζα", "Έρευνα", "Ιδιωτικό"]),
+    ("es", ["Personal", "Trabajo", "Banco", "Investigación", "Privado"]),
+    ("fi", ["Oma", "Työ", "Pankki", "Tutkimus", "Yksityinen"]),
+    ("fr", ["Perso", "Travail", "Banque", "Recherche", "Privé"]),
+    ("he", ["אישי", "עבודה", "בנק", "מחקר", "פרטי"]),
+    ("hi", ["निजी", "काम", "बैंकिंग", "रिसर्च", "प्राइवेट"]),
+    ("hr", ["Osobno", "Posao", "Banka", "Istraživanje", "Privatno"]),
+    ("hu", ["Személyes", "Munka", "Bank", "Kutatás", "Privát"]),
+    ("id", ["Pribadi", "Kerja", "Bank", "Riset", "Privat"]),
+    ("it", ["Personale", "Lavoro", "Banca", "Ricerca", "Privato"]),
+    ("ja", ["個人", "仕事", "銀行", "リサーチ", "プライベート"]),
+    ("ko", ["개인", "업무", "은행", "리서치", "비공개"]),
+    ("lt", ["Asmeninis", "Darbas", "Bankas", "Tyrimai", "Privatus"]),
+    ("nb", ["Privat", "Jobb", "Nettbank", "Research", "Skjult"]),
+    ("nl", ["Persoonlijk", "Werk", "Bankieren", "Onderzoek", "Privé"]),
+    ("pl", ["Osobisty", "Praca", "Bank", "Research", "Prywatny"]),
+    ("pt-BR", ["Pessoal", "Trabalho", "Banco", "Pesquisa", "Privado"]),
+    ("pt-PT", ["Pessoal", "Trabalho", "Banco", "Investigação", "Privado"]),
+    ("ro", ["Personal", "Serviciu", "Bancă", "Cercetare", "Privat"]),
+    ("ru", ["Личный", "Работа", "Банк", "Исследования", "Приватный"]),
+    ("sl", ["Osebno", "Služba", "Banka", "Raziskave", "Zasebno"]),
+    ("sr-Latn", ["Lično", "Posao", "Banka", "Istraživanje", "Privatno"]),
+    ("sv", ["Privat", "Jobb", "Bank", "Research", "Hemlig"]),
+    ("th", ["ส่วนตัว", "งาน", "ธนาคาร", "ค้นคว้า", "ส่วนบุคคล"]),
+    ("tr", ["Kişisel", "İş", "Banka", "Araştırma", "Gizli"]),
+    ("uk", ["Особистий", "Робота", "Банк", "Дослідження", "Приватний"]),
+    ("vi", ["Cá nhân", "Công việc", "Ngân hàng", "Nghiên cứu", "Riêng tư"]),
+    ("zh-Hans", ["个人", "工作", "银行", "研究", "私密"]),
+    ("zh-Hant", ["個人", "工作", "銀行", "研究", "私密"]),
+];
+
+fn demo(lang: &str) -> (Vec<Target>, Config) {
+    let n = NAMES.iter().find(|(l, _)| *l == lang).map_or(NAMES[0].1, |(_, n)| *n);
+    let [personal, work, banking, research, private] = n;
     let chrome = r"{pf}\Google\Chrome\Application\chrome.exe";
     let edge = r"{pf86}\Microsoft\Edge\Application\msedge.exe";
     let firefox = r"{local}\Microsoft\WindowsApps\firefox.exe";
     let brave = r"{local}\BraveSoftware\Brave-Browser\Application\brave.exe";
     let targets = vec![
-        target("chrome:Default", "Chrome", Some("Personal"), Some("alex.morgan@example.com"), "#4f6bed", chrome),
-        target("chrome:Profile 1", "Chrome", Some("Work"), Some("alex@contoso.example"), "#0f9d8a", chrome),
-        target("edge:Profile 1", "Edge", Some("Work"), Some("a.morgan@fabrikam.example"), "#1c7ed6", edge),
-        target("edge:Profile 2", "Edge", Some("Banking"), None, "#2b8a3e", edge),
+        target("chrome:Default", "Chrome", Some(personal), Some("alex.morgan@example.com"), "#4f6bed", chrome),
+        target("chrome:Profile 1", "Chrome", Some(work), Some("alex@contoso.example"), "#0f9d8a", chrome),
+        target("edge:Profile 1", "Edge", Some(work), Some("a.morgan@fabrikam.example"), "#1c7ed6", edge),
+        target("edge:Profile 2", "Edge", Some(banking), None, "#2b8a3e", edge),
         target("firefox:default-release", "Firefox", Some("alex.morgan@example.com"), Some("alex.morgan@example.com"), "#e8590c", firefox),
-        target("firefox:research", "Firefox", Some("Research"), None, "#ae3ec9", firefox),
-        target("brave:Default", "Brave", Some("Private"), None, "#c2255c", brave),
+        target("firefox:research", "Firefox", Some(research), None, "#ae3ec9", firefox),
+        target("brave:Default", "Brave", Some(private), None, "#c2255c", brave),
     ];
     let rule = |k, p: &str, t: &str| Rule::new(k, p.into(), t.into());
     let cfg = Config {
@@ -145,10 +187,11 @@ fn store_shots() {
     let Some(dir) = std::env::var_os("RUSTSHOT_PREVIEW_DIR") else {
         panic!("set RUSTSHOT_PREVIEW_DIR to the listing folder");
     };
-    let (targets, cfg) = demo();
-    let work = targets.iter().position(|t| t.id == "chrome:Profile 1").unwrap() + 1;
     let url = "https://github.com/powernapps/waypoint";
     for lang in std::iter::once("en").chain(crate::i18n::fit_langs()) {
+        assert!(NAMES.iter().any(|(l, _)| *l == lang), "{lang}: no demo names");
+        let (targets, cfg) = demo(lang);
+        let work = targets.iter().position(|t| t.id == "chrome:Profile 1").unwrap() + 1;
         crate::i18n::with_lang(lang, || {
             let shots = [
                 ("1-picker", super::picker::shot(url, "Slack", targets.clone(), &cfg, false, SCALE)),
