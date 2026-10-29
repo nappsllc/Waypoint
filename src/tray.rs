@@ -244,6 +244,12 @@ pub mod autostart {
     pub fn set(on: bool) -> Result<(), String> {
         use crate::win32::reg::{HKEY_CURRENT_USER, RegKey};
         const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+        // The Store build starts its icon from the package's startup task
+        // (its Run key would stay inside the package); that icon leaves at
+        // once while the setting is off.
+        if crate::win32::package_aumid().is_some() {
+            return Ok(());
+        }
         let e = |e: std::io::Error| tr!("tray.err.login_item", error = e);
         let (k, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN).map_err(e)?;
         if on {
