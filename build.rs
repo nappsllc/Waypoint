@@ -16,6 +16,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/deflate.rs");
     println!("cargo:rerun-if-changed=assets/icon.ico");
+    println!("cargo:rerun-if-changed=packaging/windows/waypoint.manifest");
     println!("cargo:rerun-if-env-changed=RC");
     bake_font();
     pack_i18n();
@@ -39,6 +40,9 @@ fn embed() -> Result<(), String> {
         return Err(format!("{} missing", ico.display()));
     }
     let ico = ico.to_string_lossy().replace('\\', "\\\\");
+    // Declares the DPI mode before the process starts (see the file).
+    let man = manifest.join("packaging").join("windows").join("waypoint.manifest");
+    let man = man.to_string_lossy().replace('\\', "\\\\");
     let ver = env::var("CARGO_PKG_VERSION").map_err(|e| e.to_string())?;
     let num = |k: &str| env::var(k).unwrap_or_else(|_| "0".into());
     let (maj, min, pat) = (
@@ -49,6 +53,7 @@ fn embed() -> Result<(), String> {
     let rc_src = format!(
         r#"#pragma code_page(65001)
 1 ICON "{ico}"
+1 24 "{man}"
 
 1 VERSIONINFO
 FILEVERSION {maj},{min},{pat},0
