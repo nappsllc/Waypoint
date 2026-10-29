@@ -225,7 +225,7 @@ impl Welcome {
         let y = heading(ui, tok, tr!("welcome.profiles.title"), text, y0, inner);
         let view = FRect { x: 0.0, y, w: inner + 2.0 * PAD, h: h - FOOT_H - y - 8.0 };
         let max = (self.content_h - view.h).max(0.0);
-        if ui.input.wheel != 0 && hovered(ui, view) {
+        if ui.input.wheel != 0 && !ui.focus.list_open() && hovered(ui, view) {
             self.scroll -= ui.input.wheel as f32 / 120.0 * 40.0;
         }
         self.scroll = self.scroll.clamp(0.0, max);

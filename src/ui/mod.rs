@@ -222,6 +222,12 @@ impl FocusState {
         self.recording == Some(id_of(id))
     }
 
+    /// A dropdown's list is open: it takes the wheel, so the page under it
+    /// should not scroll.
+    pub fn list_open(&self) -> bool {
+        self.open.is_some()
+    }
+
     /// Whether any dropdown list is open or a shortcut is being recorded
     /// (a dialog should then not treat Esc/Enter as its own).
     #[cfg(test)]

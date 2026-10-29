@@ -468,7 +468,7 @@ impl Settings {
         // Profiles past the bottom scroll.
         let full = RAIL_PITCH + 26.0 + RAIL_PITCH * self.targets.len() as f32;
         let max = (full - area.h).max(0.0);
-        if ui.input.wheel != 0 && hovered(ui, FRect { x: 0.0, y: 0.0, w: RAIL_W, h }) {
+        if ui.input.wheel != 0 && !ui.focus.list_open() && hovered(ui, FRect { x: 0.0, y: 0.0, w: RAIL_W, h }) {
             self.rail_top = (self.rail_top - ui.input.wheel as f32 / 120.0 * RAIL_PITCH).clamp(0.0, max);
         }
         self.rail_top = self.rail_top.min(max);
@@ -604,7 +604,7 @@ impl Settings {
         }
         let sec_i = self.section.min(self.scroll.len() - 1);
         let max = (self.content_h - vp.h).max(0.0);
-        if ui.input.wheel != 0 && hovered(ui, vp) {
+        if ui.input.wheel != 0 && !ui.focus.list_open() && hovered(ui, vp) {
             self.scroll[sec_i] -= ui.input.wheel as f32 / 120.0 * 48.0;
         }
         self.scroll[sec_i] = self.scroll[sec_i].clamp(0.0, max);
@@ -1493,6 +1493,30 @@ mod tests {
         assert!(s.page.rail_top > 0.0);
         s.wheel(120 * 6, 100.0, 300.0);
         assert_eq!(s.page.rail_top, 0.0);
+    }
+
+    /// The wheel over an open dropdown list scrolls the list, not the page.
+    #[test]
+    fn an_open_list_takes_the_wheel() {
+        let _g = testenv::lock();
+        let c = Config {
+            custom_browsers: (0..30).map(|i| CustomBrowser { name: format!("B{i}"), path: "/x".into(), args: String::new() }).collect(),
+            ..Config::default()
+        };
+        config::save(&c).unwrap();
+        let mut s = settings();
+        click(&mut s, "fallback");
+        assert!(s.focus.list_open());
+        let (page, rail) = (s.page.scroll[0], s.page.rail_top);
+        let r = s.rect("fallback").unwrap();
+        s.wheel(-120 * 3, r.x + 20.0, H as f32 / 2.0);
+        assert!(s.focus.list_open());
+        assert_eq!((s.page.scroll[0], s.page.rail_top), (page, rail), "the page stays put");
+        // Closed again (a press on the header), the wheel scrolls the page.
+        s.click(RAIL_W + 20.0, HDR_H / 2.0);
+        assert!(!s.focus.list_open());
+        s.wheel(-120 * 3, 500.0, 300.0);
+        assert!(s.page.scroll[0] > page);
     }
 
     #[test]

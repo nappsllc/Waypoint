@@ -320,7 +320,7 @@ impl Page for Picker {
         let gx = ((w - grid_w) / 2.0).round();
         let view = FRect { x: 0.0, y: HEAD_H, w, h: self.view_h };
         let max = (self.content_h - self.view_h).max(0.0);
-        if ui.input.wheel != 0 && hovered(ui, view) {
+        if ui.input.wheel != 0 && !ui.focus.list_open() && hovered(ui, view) {
             self.scroll -= ui.input.wheel as f32 / 120.0 * 48.0;
         }
         self.scroll = self.scroll.clamp(0.0, max);
