@@ -5,6 +5,8 @@ mod picker;
 mod settings;
 #[cfg(test)]
 mod sim;
+#[cfg(all(test, windows))]
+mod store_shots;
 mod welcome;
 
 pub use picker::run as run_picker;

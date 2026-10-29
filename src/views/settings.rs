@@ -1202,6 +1202,23 @@ fn mins(secs: u64) -> String {
 }
 
 
+/// Tests (the Store's screenshots): Settings over `targets` and `cfg`, on
+/// rail item `section` (0: General), as the Store build draws it.
+#[cfg(all(test, windows))]
+pub(super) fn shot(targets: Vec<Target>, cfg: Config, section: usize, k: f32) -> crate::pixbuf::PixBuf {
+    let mut p = Settings::new();
+    p.scroll = vec![0.0; targets.len() + 1];
+    p.targets = targets;
+    p.saved = cfg.to_json().pretty();
+    p.cfg = cfg;
+    p.section = section;
+    p.is_default = true;
+    p.upd_kind = update::Kind::Store;
+    let mut s = super::sim::Sim::new(p, W, H, k);
+    s.frame();
+    std::mem::take(&mut s.img)
+}
+
 // (The made-up home has Linux browsers.)
 #[cfg(all(test, target_os = "linux"))]
 mod tests {

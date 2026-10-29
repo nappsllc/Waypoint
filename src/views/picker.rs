@@ -723,8 +723,20 @@ fn build(url: String, source: Option<String>) -> (Picker, (u32, u32), (u32, u32)
     let all = crate::browsers::detect(&cfg);
     let shown: Vec<Target> = all.iter().filter(|t| !t.hidden).cloned().collect();
     let targets = if shown.is_empty() { all } else { shown };
+    let (mut p, (w, h)) = with(url, source, targets, &cfg);
+    // The size the user dragged it to last time.
+    let min = min_size(&cfg);
+    let st = config::load_state();
+    let (w, h) = st.picker_window.map_or((w, h), |(sw, sh)| (sw.max(min.0), sh.max(min.1)));
     // Start on the profile used last.
-    let last = config::load_state().last.map(|l| l.target);
+    let last = st.last.map(|l| l.target);
+    let start = last.and_then(|id| p.targets.iter().position(|t| t.id == id)).and_then(|t| p.order.iter().position(|&o| o == t));
+    p.select(start.unwrap_or(0));
+    (p, (w, h), min)
+}
+
+/// The picker over `targets`, and the window size they want.
+fn with(url: String, source: Option<String>, targets: Vec<Target>, cfg: &Config) -> (Picker, (u32, u32)) {
     let mut p = Picker {
         host: crate::router::host_of(&url),
         url,
@@ -737,7 +749,7 @@ fn build(url: String, source: Option<String>) -> (Picker, (u32, u32), (u32, u32)
         sel: 0,
         scroll: 0.0,
         view_h: 0.0,
-        th: crate::theme::resolve(&cfg),
+        th: crate::theme::resolve(cfg),
         pics: Pics::default(),
         sheet: None,
         chosen: None,
@@ -750,16 +762,24 @@ fn build(url: String, source: Option<String>) -> (Picker, (u32, u32), (u32, u32)
         h: 0.0,
         cols_at: 0,
     };
-    let (w, h, view_h) = window_size(&cfg, &mut p);
+    let (w, h, view_h) = window_size(cfg, &mut p);
     p.view_h = view_h;
     p.cols_at = p.cols();
-    // The size the user dragged it to last time.
-    let min = min_size(&cfg);
-    let st = config::load_state();
-    let (w, h) = st.picker_window.map_or((w, h), |(sw, sh)| (sw.max(min.0), sh.max(min.1)));
-    let start = last.and_then(|id| p.targets.iter().position(|t| t.id == id)).and_then(|t| p.order.iter().position(|&o| o == t));
-    p.select(start.unwrap_or(0));
-    (p, (w, h), min)
+    (p, (w, h))
+}
+
+/// Tests (the Store's screenshots): the picker over `targets` at scale
+/// `k`, with the Add rule sheet open or not, as drawn.
+#[cfg(all(test, windows))]
+pub(super) fn shot(url: &str, source: &str, targets: Vec<Target>, cfg: &Config, sheet: bool, k: f32) -> crate::pixbuf::PixBuf {
+    let (mut p, (w, h)) = with(url.into(), Some(source.into()), targets, cfg);
+    p.select(0);
+    if sheet {
+        p.open_sheet();
+    }
+    let mut s = super::sim::Sim::new(p, w, h, k);
+    s.frame();
+    std::mem::take(&mut s.img)
 }
 
 /// Show the picker for `url` (opened from `source`) until a profile is
