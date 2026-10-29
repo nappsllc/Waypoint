@@ -218,6 +218,25 @@ fn fill_rounded(ui: &mut Ui, r: FRect, radius: f32, c: C4) {
     ui.fb.fill_rounded(p.x as i32, p.y as i32, p.w as i32, p.h as i32, rad, c);
 }
 
+/// Where a scroll mark's thumb goes, its left edge at `x`: `view` shows
+/// `content` px of content from `offset` down. None when it all fits.
+fn scroll_thumb(view: FRect, content: f32, offset: f32, x: f32) -> Option<FRect> {
+    let max = content - view.h;
+    if max <= 0.0 {
+        return None;
+    }
+    let h = view.h * view.h / content;
+    let y = view.y + (view.h - h) * offset.clamp(0.0, max) / max;
+    Some(FRect { x, y, w: 3.0, h })
+}
+
+/// A scroll mark (shows where the view is; not draggable).
+fn scroll_mark(ui: &mut Ui, tok: &Tok, view: FRect, content: f32, offset: f32, x: f32) {
+    if let Some(r) = scroll_thumb(view, content, offset, x) {
+        fill_rounded(ui, r, 1.5, tok.bd);
+    }
+}
+
 /// A 1 px line (logical; at least one physical pixel thick).
 fn line(ui: &mut Ui, x: f32, y: f32, w: f32, h: f32, c: C4) {
     let k = ui.k;
@@ -464,4 +483,20 @@ pub fn run_home() {
         return;
     }
     settings::run();
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    use super::*;
+
+    #[test]
+    fn a_scroll_mark_shows_only_when_content_overflows() {
+        let view = FRect { x: 0.0, y: 10.0, w: 100.0, h: 100.0 };
+        assert_eq!(scroll_thumb(view, 100.0, 0.0, 5.0), None);
+        let top = scroll_thumb(view, 400.0, 0.0, 5.0).unwrap();
+        assert_eq!((top.x, top.y, top.w, top.h), (5.0, 10.0, 3.0, 25.0));
+        let end = scroll_thumb(view, 400.0, 300.0, 5.0).unwrap();
+        assert_eq!(end.y1(), view.y1(), "at the end, the thumb touches the bottom");
+        assert!(scroll_thumb(view, 400.0, 150.0, 5.0).unwrap().y > top.y);
+    }
 }

@@ -516,6 +516,8 @@ impl Settings {
             }
         }
         ui.input_clip = saved;
+        // The same mark as the body's, just inside the divider.
+        scroll_mark(ui, tok, area, full, self.rail_top, RAIL_W - 7.0);
         let (c, hit) = rail_item(ui, tok, foot, self.section == ABOUT);
         if hit {
             pick = Some(ABOUT);
@@ -622,11 +624,7 @@ impl Settings {
         ui.input_clip = None;
         self.content_h = end - top + BODY_TOP + BODY_BOTTOM;
         // A scroll mark when the section is taller than the view.
-        if max > 0.0 {
-            let th = vp.h * vp.h / self.content_h;
-            let ty = vp.y + (vp.h - th) * self.scroll[sec_i] / max;
-            fill_rounded(ui, FRect { x: w - 6.0, y: ty, w: 3.0, h: th }, 1.5, tok.bd);
-        }
+        scroll_mark(ui, tok, vp, self.content_h, self.scroll[sec_i], w - 6.0);
     }
 
     // --- General ------------------------------------------------------------
