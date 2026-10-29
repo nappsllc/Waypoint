@@ -285,42 +285,63 @@ impl Ui<'_> {
         let old = *sel;
         let hov = self.hovered(r);
 
-        // The list rect for this frame.
+        // The list rect for this frame: below the box, else above it, else
+        // over it, and as many rows as the window holds (the rest scroll).
         let ih = self.px(ITEM_H).round();
         let pad = self.px(4.0).round();
-        let lh = ih * n as f32 + 2.0 * pad;
-        let below = r.y1() + self.px(4.0);
-        let ly = if below + lh > self.fb.height() as f32 && r.y - self.px(4.0) - lh >= 0.0 {
-            r.y - self.px(4.0) - lh
-        } else {
+        let gap = self.px(4.0);
+        let win_h = self.fb.height() as f32;
+        let rows = (((win_h - 2.0 * gap - 2.0 * pad) / ih).floor() as usize).clamp(1, n.max(1));
+        let lh = ih * rows as f32 + 2.0 * pad;
+        let below = r.y1() + gap;
+        let above = r.y - gap - lh;
+        let ly = if below + lh <= win_h {
             below
+        } else if above >= 0.0 {
+            above
+        } else {
+            (win_h - gap - lh).min(below).max(gap)
         };
         let lr = FRect { x: r.x, y: ly.round(), w: r.w, h: lh };
-        let item_at = |p: crate::objects::Pt| {
-            (n > 0 && contains(lr, p) && p.y >= lr.y + pad).then(|| (((p.y - lr.y - pad) / ih) as usize).min(n - 1))
+        let mut top = self.focus.open_top.min(n.saturating_sub(rows));
+        let item_at = |p: crate::objects::Pt, top: usize| {
+            (n > 0 && contains(lr, p) && p.y >= lr.y + pad)
+                .then(|| (top + ((p.y - lr.y - pad) / ih) as usize).min(top + rows - 1).min(n - 1))
         };
         if n == 0 && self.focus.open.is_some_and(|o| o.0 == id) {
             self.focus.open = None; // nothing to choose from
         }
 
-        if self.pressed_in(r) && n > 0 {
+        // A list over the box (short window) takes presses on its items first.
+        let on_list = self.focus.open.is_some_and(|o| o.0 == id) && self.input.pressed.is_some_and(|p| item_at(p, top).is_some());
+        let mut opened = false;
+        if self.pressed_in(r) && n > 0 && !on_list {
             // A press on the box toggles (Ui::new already closed it on a press outside the list).
             let was_open = self.closed == Some(id) || self.focus.open.is_some_and(|o| o.0 == id);
             self.focus.set(Some(id), false);
             self.focus.open = if was_open { None } else { Some((id, *sel, lr)) };
+            if !was_open {
+                top = sel.saturating_sub(rows - 1);
+                opened = true;
+            }
         }
         if let Some((oid, hover, _)) = self.focus.open
             && oid == id
         {
             let mut hover = hover.min(n - 1);
+            if self.input.wheel != 0 && contains(lr, self.input.mouse) {
+                let step = (self.input.wheel.abs() / 120).max(1) as usize;
+                top = if self.input.wheel > 0 { top.saturating_sub(step) } else { (top + step).min(n - rows) };
+            }
             if self.input.moved
-                && let Some(i) = item_at(self.input.mouse)
+                && let Some(i) = item_at(self.input.mouse, top)
             {
                 hover = i;
             }
             let mut close = false;
             if let Some(p) = self.input.pressed
-                && let Some(i) = item_at(p)
+                && !opened
+                && let Some(i) = item_at(p, top)
             {
                 *sel = i;
                 close = true;
@@ -346,14 +367,23 @@ impl Ui<'_> {
             if close {
                 self.focus.open = None;
             } else {
+                // Keep the highlighted item in view.
+                top = top.min(hover).max((hover + 1).saturating_sub(rows));
                 self.focus.open = Some((id, hover, lr));
-                self.popup = Some(Popup { r: lr, items: items.iter().map(|s| s.to_string()).collect(), sel: *sel, hover });
+                self.focus.open_top = top;
+                self.popup = Some(Popup { r: lr, items: items[top..top + rows].iter().map(|s| s.to_string()).collect(), sel: *sel, hover, top });
             }
         } else if focused && self.enabled && n > 0 {
             for (i, vk, m) in self.keys() {
                 match vk {
-                    key::DOWN if m.alt => self.focus.open = Some((id, *sel, lr)),
-                    key::RETURN | key::SPACE if !m.ctrl => self.focus.open = Some((id, *sel, lr)),
+                    key::DOWN if m.alt => {
+                        self.focus.open = Some((id, *sel, lr));
+                        self.focus.open_top = sel.saturating_sub(rows - 1);
+                    }
+                    key::RETURN | key::SPACE if !m.ctrl => {
+                        self.focus.open = Some((id, *sel, lr));
+                        self.focus.open_top = sel.saturating_sub(rows - 1);
+                    }
                     key::UP if !m.alt => *sel = sel.saturating_sub(1),
                     key::DOWN => *sel = (*sel + 1).min(n - 1),
                     key::HOME => *sel = 0,
@@ -688,7 +718,8 @@ pub(super) fn mix(a: C4, b: C4, t: f32) -> C4 {
 
 /// The open dropdown list (drawn last, over everything): a popover
 /// surface with the selected item checked and the highlighted one tinted.
-pub(super) fn draw_popup(ui: &mut Ui, items: &[String], r: FRect, sel: usize, hover: usize) {
+/// `items` are the rows in view, the first of them item `top`.
+pub(super) fn draw_popup(ui: &mut Ui, items: &[String], r: FRect, sel: usize, hover: usize, top: usize) {
     #[cfg(test)]
     super::preview::note_cover(Some(r));
     let cu = ui.chrome();
@@ -699,8 +730,9 @@ pub(super) fn draw_popup(ui: &mut Ui, items: &[String], r: FRect, sel: usize, ho
     let th = ui.theme;
     let ih = ui.px(ITEM_H).round();
     let pad = ui.px(4.0).round();
-    for (i, s) in items.iter().enumerate() {
-        let ir = FRect { x: r.x + pad, y: r.y + pad + i as f32 * ih, w: r.w - 2.0 * pad, h: ih };
+    for (row, s) in items.iter().enumerate() {
+        let i = top + row;
+        let ir = FRect { x: r.x + pad, y: r.y + pad + row as f32 * ih, w: r.w - 2.0 * pad, h: ih };
         if i == hover {
             fill(ui, ir, 6.0, th.bg_hover);
         }

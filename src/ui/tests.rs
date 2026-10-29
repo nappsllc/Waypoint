@@ -561,6 +561,51 @@ fn dropdown_with_no_items_closes() {
 }
 
 #[test]
+fn dropdown_opens_upward_near_the_bottom() {
+    let mut h = Harness::new();
+    let mut sel = 0;
+    let f = |h: &mut Harness, sel: &mut usize| h.frame(|ui| ui.place(r(20.0, 300.0, 160.0, 32.0)).dropdown("fmt", &FMT, sel));
+    f(&mut h, &mut sel);
+    h.click(60, 316);
+    f(&mut h, &mut sel);
+    assert!(h.focus.busy());
+    // No room below (300 + 32 + 4 + 92 > 360), so the list ends 4 px above the box: y 204.
+    h.click(60, 204 + 4 + 28 + 14);
+    let (changed, _) = f(&mut h, &mut sel);
+    assert!(changed && sel == 1, "second item above the box: {sel}");
+}
+
+#[test]
+fn dropdown_taller_than_the_window_scrolls() {
+    let items: Vec<String> = (0..20).map(|i| format!("Item {i}")).collect();
+    let items: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
+    let mut h = Harness::new();
+    let mut sel = 0;
+    let f = |h: &mut Harness, sel: &mut usize| h.frame(|ui| ui.place(r(20.0, 20.0, 160.0, 32.0)).dropdown("fmt", &items, sel));
+    f(&mut h, &mut sel);
+    h.click(60, 36);
+    f(&mut h, &mut sel);
+    assert!(h.focus.busy());
+    // 12 rows fit in 360 px; the list is pinned 4 px from the top (y 12, items from 16).
+    h.ev(Ev::Wheel { delta: -120 * 3, x: 60, y: 200 });
+    f(&mut h, &mut sel);
+    assert_eq!(h.focus.open_top, 3);
+    h.click(60, 16 + 5 * 28 + 14);
+    let (changed, _) = f(&mut h, &mut sel);
+    assert!(changed && sel == 8, "sixth row after scrolling 3: {sel}");
+    // Opening from the keyboard on the last item shows the end of the list.
+    sel = 19;
+    h.focus.focus("fmt");
+    h.key(key::RETURN, NONE);
+    f(&mut h, &mut sel);
+    assert!(h.focus.busy());
+    assert_eq!(h.focus.open_top, 8);
+    h.key(key::UP, NONE).key(key::RETURN, NONE);
+    let (changed, _) = f(&mut h, &mut sel);
+    assert!(changed && sel == 18);
+}
+
+#[test]
 fn open_list_blocks_controls_beneath() {
     let mut h = Harness::new();
     let mut sel = 0;

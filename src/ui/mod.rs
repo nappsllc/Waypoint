@@ -166,6 +166,8 @@ pub struct FocusState {
     active: Option<u64>,
     /// Dropdown whose list is open, its highlighted item and list rect (physical px).
     open: Option<(u64, usize, FRect)>,
+    /// First item shown when the open list is too tall for the window.
+    open_top: usize,
     /// key_capture waiting for a chord.
     recording: Option<u64>,
     /// Focusable ids in draw order: this frame / the previous one.
@@ -354,6 +356,8 @@ struct Popup {
     items: Vec<String>,
     sel: usize,
     hover: usize,
+    /// First item shown (the list scrolls when the window is too short).
+    top: usize,
 }
 
 /// One frame of controls over a frame buffer.
@@ -505,7 +509,7 @@ impl<'a> Ui<'a> {
             self.focus.set(None, false); // its control is gone (other tab, hidden)
         }
         if let Some(p) = self.popup.take() {
-            controls::draw_popup(&mut self, &p.items, p.r, p.sel, p.hover);
+            controls::draw_popup(&mut self, &p.items, p.r, p.sel, p.hover, p.top);
         }
         if self.fb.mirror {
             self.fb.flip();
