@@ -77,13 +77,13 @@ pub fn detect(cfg: &Config) -> Vec<Target> {
             }
             Kind::Firefox => {
                 if let Some(dir) = spec.data.iter().find(|d| d.join("profiles.ini").exists()) {
-                    for (name, label) in firefox_profiles(dir) {
+                    for (name, label, email) in firefox_profiles(dir) {
                         out.push(Target {
                             id: format!("{}:{}", spec.id, name),
                             browser: spec.name.into(),
                             color: hash_color(&name),
                             profile: Some(label),
-                            email: None,
+                            email,
                             hidden: false,
                             launch: launch(vec!["-P".into(), name]),
                             picture: None,
@@ -230,12 +230,13 @@ fn chromium_profiles(data: &Path) -> Vec<ChromiumProfile> {
     list
 }
 
-/// Profile names in profiles.ini order, each with its label: "Default"
-/// for the one Firefox opens by itself, the name for the rest.
-fn firefox_profiles(data: &Path) -> Vec<(String, String)> {
+/// Profile names in profiles.ini order, each with its label ("Default"
+/// for the one Firefox opens by itself, the name for the rest) and the
+/// Mozilla account signed in to it.
+fn firefox_profiles(data: &Path) -> Vec<(String, String, Option<String>)> {
     let Ok(text) = std::fs::read_to_string(data.join("profiles.ini")) else { return vec![] };
-    // (name, path, Default=1)
-    let mut profiles: Vec<(String, String, bool)> = Vec::new();
+    // (name, path, Default=1, IsRelative=1)
+    let mut profiles: Vec<(String, String, bool, bool)> = Vec::new();
     let mut install_defaults = Vec::new();
     let (mut in_profile, mut in_install) = (false, false);
     for line in text.lines() {
@@ -254,6 +255,7 @@ fn firefox_profiles(data: &Path) -> Vec<(String, String)> {
                     "Name" => p.0 = value.to_string(),
                     "Path" => p.1 = value.to_string(),
                     "Default" => p.2 = value == "1",
+                    "IsRelative" => p.3 = value == "1",
                     _ => {}
                 }
             }
@@ -261,14 +263,26 @@ fn firefox_profiles(data: &Path) -> Vec<(String, String)> {
     }
     // Since Firefox 67 each install picks its own default ([Install...]);
     // older files mark one profile Default=1.
-    let is_default = |p: &(String, String, bool)| {
+    let is_default = |p: &(String, String, bool, bool)| {
         if install_defaults.is_empty() { p.2 } else { install_defaults.contains(&p.1) }
     };
     profiles
         .iter()
         .filter(|p| !p.0.is_empty())
-        .map(|p| (p.0.clone(), if is_default(p) { "Default".into() } else { p.0.clone() }))
+        .map(|p| {
+            let label = if is_default(p) { "Default".into() } else { p.0.clone() };
+            let dir = if p.3 { data.join(&p.1) } else { PathBuf::from(&p.1) };
+            (p.0.clone(), label, firefox_account(&dir))
+        })
         .collect()
+}
+
+/// The email of the Mozilla account a Firefox profile is signed in to.
+/// (Only that field is read; the file also holds the account's tokens.)
+fn firefox_account(profile: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(profile.join("signedInUser.json")).ok()?;
+    let json = crate::json::parse(&text)?;
+    json.path("accountData/email")?.as_str().filter(|e| !e.is_empty()).map(str::to_string)
 }
 
 fn hash_color(s: &str) -> String {
@@ -640,13 +654,20 @@ mod tests {
 
         std::fs::write(dir.join("profiles.ini"), "[General]\nStartWithLastProfile=1\n[Profile1]\nName=dev\nPath=x\n[Profile0]\nName=default-release\n[Install123]\nDefault=x\n").unwrap();
         let pairs = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
-        assert_eq!(firefox_profiles(&dir), pairs(&[("dev", "Default"), ("default-release", "default-release")]));
+        let ff = |d: &Path| firefox_profiles(d).into_iter().map(|(n, l, _)| (n, l)).collect::<Vec<_>>();
+        assert_eq!(ff(&dir), pairs(&[("dev", "Default"), ("default-release", "default-release")]));
         // Store Firefox on Krot: an old "default" next to the install's "default-release".
         std::fs::write(dir.join("profiles.ini"), "[Install368329B7A5AE0CE7]\nDefault=Profiles/g.default-release\nLocked=1\n\n[Profile1]\nName=default\nIsRelative=1\nPath=Profiles/f.default\nDefault=1\n\n[Profile0]\nName=default-release\nIsRelative=1\nPath=Profiles/g.default-release\n").unwrap();
-        assert_eq!(firefox_profiles(&dir), pairs(&[("default", "default"), ("default-release", "Default")]));
+        assert_eq!(ff(&dir), pairs(&[("default", "default"), ("default-release", "Default")]));
+        // The signed-in Mozilla account's email, from the profile's own folder.
+        std::fs::create_dir_all(dir.join("Profiles/g.default-release")).unwrap();
+        std::fs::write(dir.join("Profiles/g.default-release/signedInUser.json"), r#"{"version":1,"accountData":{"email":"me@mozilla.test","sessionToken":"x"}}"#).unwrap();
+        let emails: Vec<_> = firefox_profiles(&dir).into_iter().map(|(_, _, e)| e).collect();
+        assert_eq!(emails, vec![None, Some("me@mozilla.test".to_string())]);
         // No [Install] section: Default=1 decides.
         std::fs::write(dir.join("profiles.ini"), "[Profile0]\nName=default\nPath=a\nDefault=1\n[Profile1]\nName=work\nPath=b\n").unwrap();
-        assert_eq!(firefox_profiles(&dir), pairs(&[("default", "Default"), ("work", "work")]));
+        assert_eq!(ff(&dir), pairs(&[("default", "Default"), ("work", "work")]));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
 }
