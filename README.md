@@ -10,12 +10,12 @@
 </p>
 
 <p align="center">
+  <a href="https://www.rust-lang.org"><img alt="Rust" src="https://img.shields.io/badge/Rust-2024%20edition-000000?style=flat-square&logo=rust&logoColor=white"></a>
   <a href="https://github.com/nappsllc/waypoint/releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/nappsllc/waypoint?sort=semver&style=flat-square&color=007ec6&label=release"></a>
   <a href="https://github.com/nappsllc/waypoint/releases"><img alt="downloads" src="https://img.shields.io/github/downloads/nappsllc/waypoint/total?style=flat-square&color=44cc11&logo=github&label=Downloads"></a>
   <a href="https://github.com/nappsllc/waypoint/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/nappsllc/waypoint/ci.yml?branch=main&style=flat-square&label=CI"></a>
   <a href="https://github.com/nappsllc/Waypoint/actions/workflows/badges.yml"><img alt="tests" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fnappsllc%2FWaypoint%2Fbadges%2Ftests.json&style=flat-square"></a>
   <a href="https://github.com/nappsllc/Waypoint/actions/workflows/badges.yml"><img alt="coverage" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fnappsllc%2FWaypoint%2Fbadges%2Fcoverage.json&style=flat-square"></a>
-  <a href="https://www.rust-lang.org"><img alt="Rust" src="https://img.shields.io/badge/Rust-2024%20edition-000000?style=flat-square&logo=rust&logoColor=white"></a>
   <a href="https://buymeacoffee.com/denis.platonov"><img alt="Buy me a coffee" src="https://raw.githubusercontent.com/pachadotdev/buymeacoffee-badges/main/bmc-yellow.svg"></a>
 </p>
 
@@ -44,13 +44,15 @@ exits.
 
 | | Windows 11 x64 | Linux x86_64 |
 |---|---|---|
-| Program size | **0.83 MB**, one exe | 1.3 MB, one file |
+| Program size | **0.84 MB**, one exe | 1.3 MB, one file |
 | Memory while idle | **0 MB**: not running | **0 MB** |
+| A link a rule decides | 2.7 MB private, for about 0.1 s | |
 | Picker open | 5.2 MB private | 3.1 MB private (7.6 MB resident) |
 | Settings open | 6.1 MB private | 4.2 MB private (8.5 MB resident) |
 | Optional tray icon | | about 4 MB resident |
 
-Measured on release builds.
+Measured on release builds. On Windows, a link a rule decides reaches its
+browser about 0.12 s after the click, and the picker shows in about 0.35 s.
 
 ## What it does
 
@@ -264,8 +266,10 @@ these items:
 - **Quit Waypoint**
 
 The icon costs about 4 MB. On macOS it also receives links directly, so
-they open a little faster. Turn the switch off and the icon and its login
-item are gone. On GNOME, the icon needs the AppIndicator extension.
+they open a little faster. On Windows and Linux each link still starts its
+own short-lived Waypoint, so the icon doesn't change the speed. Turn the
+switch off and the icon and its login item are gone. On GNOME, the icon
+needs the AppIndicator extension.
 
 <br clear="right">
 
@@ -292,10 +296,14 @@ your system's own `curl`.
 Waypoint finds these browsers, with all their profiles (name, account
 e-mail, picture and colour):
 
-- Chrome, Edge, Brave, Vivaldi, Opera, Opera GX, Chromium and Arc.
-- Firefox, Firefox Developer Edition, LibreWolf, Waterfox, Floorp and Zen.
+- Chrome, Edge, Brave, Vivaldi, Yandex, Opera, Opera GX, Chromium and Arc.
+- Firefox (also ESR, and the Microsoft Store build), Firefox Developer
+  Edition, Firefox Nightly, LibreWolf, Waterfox, Floorp and Zen. A Firefox
+  profile signed in to a Mozilla account shows its e-mail, and the default
+  profile goes by it.
 - Safari and Orion on macOS.
-- On Windows, anything else registered as a browser.
+- On Windows, any browser from the Microsoft Store, and anything else
+  registered as a browser.
 - Linux Flatpaks.
 
 To add any other program, use Settings → General → Other browsers (`{url}`
