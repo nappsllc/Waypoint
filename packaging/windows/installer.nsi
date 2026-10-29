@@ -5,7 +5,7 @@
 ;                          (WINDOWS_CERT_PFX_FILE, WINDOWS_CERT_PASSWORD)
 ; Output: dist\waypoint-<version>-setup<OUTSUFFIX>.exe
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "0.1.3"
+  !define PRODUCT_VERSION "0.1.4"
 !endif
 !ifndef OUTSUFFIX
   !define OUTSUFFIX ""
