@@ -109,6 +109,8 @@ pub fn detect(cfg: &Config) -> Vec<Target> {
 
     #[cfg(windows)]
     windows_registry_browsers(&mut out);
+    #[cfg(windows)]
+    store_browsers(&mut out);
 
     for c in &cfg.custom_browsers {
         out.push(custom_target(c));
@@ -399,6 +401,76 @@ fn windows_registry_browsers(out: &mut Vec<Target>) {
     }
 }
 
+/// Microsoft Store browsers `specs` doesn't know: each package registered
+/// for https links, started through its app alias (the only way to give it
+/// a link; the exe in WindowsApps can't be run directly).
+#[cfg(windows)]
+fn store_browsers(out: &mut Vec<Target>) {
+    use crate::win32::reg::*;
+    let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else { return };
+    let aliases = local.join(r"Microsoft\WindowsApps");
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let Ok(apps) = hkcu.open_subkey(r"Software\RegisteredApplications") else { return };
+    for name in apps.enum_values() {
+        let Ok(path) = apps.get_value::<String, _>(&name) else { continue };
+        let Some(family) = package_family(&path) else { continue };
+        // Each update leaves the old version's entry behind, pointing at
+        // a key that is gone.
+        let Ok(caps) = hkcu.open_subkey(&path) else { continue };
+        if caps.open_subkey("URLAssociations").and_then(|k| k.get_value::<String, _>("https")).is_err() {
+            continue;
+        }
+        let Some(exe) = store_alias(&aliases, &family) else { continue };
+        let lower = exe.to_string_lossy().to_lowercase();
+        let id = format!("store:{}", family.to_lowercase());
+        if out.iter().any(|t| t.id == id || t.launch.exe.to_string_lossy().to_lowercase() == lower) {
+            continue;
+        }
+        let display = caps
+            .get_value::<String, _>("ApplicationName")
+            .ok()
+            .filter(|n| !n.is_empty() && !n.starts_with('@'))
+            .unwrap_or_else(|| family.split(['_', '.']).nth(1).unwrap_or(&family).to_string());
+        out.push(Target {
+            color: hash_color(&id),
+            id,
+            browser: display,
+            profile: None,
+            email: None,
+            hidden: false,
+            launch: Launch { exe, args: vec![], app_bundle: None },
+            picture: None,
+        });
+    }
+}
+
+/// `Mozilla.Firefox_n80bbvh6b1yt2` from a capabilities key under
+/// `...\AppModel\Repository\Packages\Mozilla.Firefox_158.0.1.0_x64__n80bbvh6b1yt2\App\Capabilities`.
+#[cfg(windows)]
+fn package_family(path: &str) -> Option<String> {
+    let lower = path.to_ascii_lowercase();
+    let at = lower.find(r"\appmodel\repository\packages\")? + r"\AppModel\Repository\Packages\".len();
+    let full = path[at..].split('\\').next()?;
+    let (name, publisher) = (full.split('_').next()?, full.rsplit_once("__")?.1);
+    (!name.is_empty() && !publisher.is_empty()).then(|| format!("{name}_{publisher}"))
+}
+
+/// The package's app alias: the one on PATH when there is one (the same
+/// file `specs` looks for), else the copy in the package's own folder.
+#[cfg(windows)]
+fn store_alias(aliases: &Path, family: &str) -> Option<PathBuf> {
+    let mut exes: Vec<PathBuf> = std::fs::read_dir(aliases.join(family))
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")))
+        .collect();
+    exes.sort();
+    let exe = exes.into_iter().next()?;
+    let top = aliases.join(exe.file_name()?);
+    Some(if present(&top) { top } else { exe })
+}
+
 /// Waypoint's own registration (from this copy or any other, under its
 /// old name too): picking it would only bring the link back here.
 #[cfg(windows)]
@@ -527,6 +599,24 @@ mod tests {
         assert!(in_store(Path::new(r"C:\Users\a\AppData\Local\Microsoft\WindowsApps\firefox.exe")));
         assert!(!in_store(Path::new(r"C:\Program Files\Mozilla Firefox\firefox.exe")));
         let _ = std::fs::remove_dir_all(&local);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn finds_store_packages_by_family() {
+        let key = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages\Mozilla.Firefox_158.0.1.0_x64__n80bbvh6b1yt2\App\Capabilities";
+        assert_eq!(package_family(key).as_deref(), Some("Mozilla.Firefox_n80bbvh6b1yt2"));
+        assert_eq!(package_family(r"Software\Clients\StartMenuInternet\Brave\Capabilities"), None);
+
+        let aliases = std::env::temp_dir().join(format!("bp-alias-{}", std::process::id()));
+        std::fs::create_dir_all(aliases.join("TheBrowserCompany.Arc_ttt1ap7aakyb4")).unwrap();
+        std::fs::write(aliases.join(r"TheBrowserCompany.Arc_ttt1ap7aakyb4\arc.exe"), "").unwrap();
+        let own = aliases.join(r"TheBrowserCompany.Arc_ttt1ap7aakyb4\arc.exe");
+        assert_eq!(store_alias(&aliases, "TheBrowserCompany.Arc_ttt1ap7aakyb4"), Some(own));
+        std::fs::write(aliases.join("arc.exe"), "").unwrap();
+        assert_eq!(store_alias(&aliases, "TheBrowserCompany.Arc_ttt1ap7aakyb4"), Some(aliases.join("arc.exe")));
+        assert_eq!(store_alias(&aliases, "Nope_x"), None);
+        let _ = std::fs::remove_dir_all(&aliases);
     }
 
     #[test]
