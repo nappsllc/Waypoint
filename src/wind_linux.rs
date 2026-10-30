@@ -649,7 +649,7 @@ fn with_slot(hwnd: Hwnd, f: impl FnOnce(&mut WinSlot)) -> bool {
     })
 }
 
-pub use window::{resize, run_window, scale, work_width};
+pub use window::{resize, resize_after_drag, run_window, scale, work_size};
 
 /// The decorated window proper (`run_window`: update dialog, Settings).
 mod window {
@@ -703,6 +703,12 @@ mod window {
     /// its current [`scale`] (the UI size changed); `Ev::Resize` follows
     /// from the event loop. The window keeps its top-left, moved only as far
     /// as it takes to stay inside its monitor.
+    /// X11 does not say when a drag ends, so this never follows one.
+    #[allow(dead_code)]
+    pub fn resize_after_drag(hwnd: Hwnd, w: u32, h: u32) {
+        resize(hwnd, w, h);
+    }
+
     pub fn resize(hwnd: Hwnd, w: u32, h: u32) {
         let mut fixed = None;
         with_slot(hwnd, |s| fixed = Some(s.fixed));
@@ -840,9 +846,9 @@ mod window {
             .unwrap_or((0, 0, 1920, 1080))
     }
 
-    /// The width of the monitor under the pointer (where `run_window`
+    /// The size of the monitor under the pointer (where `run_window`
     /// opens), in the logical px windows are sized in.
-    pub fn work_width() -> Option<f32> {
+    pub fn work_size() -> Option<(f32, f32)> {
         init_x11();
         unsafe {
             let dpy = XOpenDisplay(core::ptr::null());
@@ -857,7 +863,9 @@ mod window {
             }
             .unwrap_or(1.0);
             XCloseDisplay(dpy);
-            Some(monitor_under_cursor().2 as f32 / crate::uisize::apply(s))
+            let (_, _, w, h) = monitor_under_cursor();
+            let k = crate::uisize::apply(s);
+            Some((w as f32 / k, h as f32 / k))
         }
     }
 

@@ -37,6 +37,11 @@ pub trait Page {
     fn tick(&mut self) -> bool {
         false
     }
+    /// The user finished dragging the window to `size` (logical px): the
+    /// size to settle on instead, if any.
+    fn snap(&mut self, _size: (f32, f32)) -> Option<(u32, u32)> {
+        None
+    }
 }
 
 /// The window driver around a [`Page`] (Rustshot's launcher window).
@@ -118,6 +123,15 @@ impl<P: Page> Driver for Host<'_, P> {
                 self.render();
             }
             Ev::Close => self.closing = true,
+            Ev::ResizeEnd => {
+                let k = wind::scale(self.hwnd);
+                let now = (self.canvas.width() as f32 / k, self.canvas.height() as f32 / k);
+                if let Some((w, h)) = self.page.snap(now) {
+                    if (w as f32 - now.0).abs() >= 1.0 || (h as f32 - now.1).abs() >= 1.0 {
+                        wind::resize_after_drag(self.hwnd, w, h);
+                    }
+                }
+            }
             Ev::Timer => {
                 wind::follow_scale(self.hwnd, &mut self.sized_for, self.size.0, self.size.1);
                 let again = self.page.tick();

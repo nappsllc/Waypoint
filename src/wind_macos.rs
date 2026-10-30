@@ -604,7 +604,7 @@ fn with_slot(hwnd: Hwnd, f: impl FnOnce(&mut WinSlot)) -> bool {
 }
 
 #[cfg_attr(not(test), allow(unused_imports))]
-pub use window::{resize, run_window, scale, work_width};
+pub use window::{resize, resize_after_drag, run_window, scale, work_size};
 
 /// The decorated window proper (no caller outside tests until the update
 /// dialog / Settings land, hence the dead-code allowance). Compile-checked
@@ -679,6 +679,12 @@ mod window {
 
     /// Give a `run_window` window the content size `w`×`h` (logical px)
     /// at the current UI size; `Ev::Resize` follows from the pump.
+    /// No decorated windows here yet, so this never follows a drag.
+    #[allow(dead_code)]
+    pub fn resize_after_drag(hwnd: Hwnd, w: u32, h: u32) {
+        resize(hwnd, w, h);
+    }
+
     pub fn resize(hwnd: Hwnd, w: u32, h: u32) {
         if hwnd.0 == 0 {
             return;
@@ -737,14 +743,15 @@ mod window {
         (((size.0 * s).round() as u32).max(1), ((size.1 * s).round() as u32).max(1))
     }
 
-    /// The width of the display under the pointer (where `run_window`
+    /// The size of the display under the pointer (where `run_window`
     /// opens), in the logical px windows are sized in.
-    pub fn work_width() -> Option<f32> {
+    pub fn work_size() -> Option<(f32, f32)> {
         let (cx, cy) = crate::capture::cursor_pos();
         let mons = crate::capture::monitors().unwrap_or_default();
         let m = mons.iter().find(|m| m.contains(cx, cy)).or(mons.first())?;
-        let (_, _, mw, _) = crate::capture::to_points_i((m.x, m.y, m.w, m.h));
-        Some(mw as f32 / crate::uisize::mult())
+        let (_, _, mw, mh) = crate::capture::to_points_i((m.x, m.y, m.w, m.h));
+        let k = crate::uisize::mult();
+        Some((mw as f32 / k, mh as f32 / k))
     }
 
     /// Open a normal titled NSWindow centred on the display under the

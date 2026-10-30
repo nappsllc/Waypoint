@@ -1021,6 +1021,9 @@ struct WinState<'a> {
     lang: core::cell::Cell<u64>,
     /// The title shown: the driver's, with its unsaved marker.
     title: core::cell::RefCell<crate::wind::Title>,
+    /// The edge or corner being dragged (WM_SIZING's WMSZ_*), 0 for none:
+    /// kept until the drag's [`resize_after_drag`] has used it.
+    edge: core::cell::Cell<u32>,
 }
 
 /// The native frame for `controls`: always a caption with a system menu
@@ -1140,9 +1143,21 @@ pub fn resize(hwnd: HWND, w: u32, h: u32) {
     }
 }
 
+/// [`resize`] at the end of a drag (on `Ev::ResizeEnd`): the edges the
+/// user was not dragging stay where they are.
+pub fn resize_after_drag(hwnd: HWND, w: u32, h: u32) {
+    unsafe {
+        let _ = PostMessageW(Some(hwnd), WM_RESIZE_CLIENT, WPARAM(w as usize), LPARAM((h | AFTER_DRAG) as isize));
+    }
+}
+
+/// In [`WM_RESIZE_CLIENT`]'s height: keep the edges not dragged.
+const AFTER_DRAG: u32 = 1 << 30;
+
 /// [`resize`]'s message: the outer rect for the client size, centred where
-/// the window was.
+/// the window was (after a drag: against the edges not dragged).
 unsafe fn resize_client(hwnd: HWND, st: &WinState<'_>, w: u32, h: u32) {
+    let (h, after_drag) = (h & !AFTER_DRAG, h & AFTER_DRAG != 0);
     unsafe {
         let dpi = GetDpiForWindow(hwnd).max(96);
         let s = scale(hwnd);
@@ -1156,8 +1171,14 @@ unsafe fn resize_client(hwnd: HWND, st: &WinState<'_>, w: u32, h: u32) {
         let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
         let _ = GetMonitorInfoW(mon, &mut mi);
         let wa = mi.rcWork;
-        let x = (cx - ow / 2).min(wa.right - ow).max(wa.left);
-        let y = (cy - oh / 2).min(wa.bottom - oh).max(wa.top);
+        let (mut x, mut y) = (cx - ow / 2, cy - oh / 2);
+        if after_drag {
+            let edge = st.edge.replace(0);
+            x = if matches!(edge, WMSZ_LEFT | WMSZ_TOPLEFT | WMSZ_BOTTOMLEFT) { wr.right - ow } else { wr.left };
+            y = if matches!(edge, WMSZ_TOP | WMSZ_TOPLEFT | WMSZ_TOPRIGHT) { wr.bottom - oh } else { wr.top };
+        }
+        let x = x.min(wa.right - ow).max(wa.left);
+        let y = y.min(wa.bottom - oh).max(wa.top);
         let _ = SetWindowPos(hwnd, None, x, y, ow, oh, SWP_NOZORDER | SWP_NOACTIVATE);
     }
 }
@@ -1216,6 +1237,14 @@ unsafe extern "system" fn wndproc_window(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
             WM_RESIZE_CLIENT => {
                 resize_client(hwnd, st, wp.0 as u32, lp.0 as u32);
                 return LRESULT(0);
+            }
+            WM_ENTERSIZEMOVE => st.edge.set(0),
+            WM_SIZING => st.edge.set(wp.0 as u32),
+            WM_EXITSIZEMOVE => {
+                // A drag of an edge or corner (not a move) ended.
+                if st.edge.get() != 0 && st.ready.get() {
+                    (*st.drv).on_event(Ev::ResizeEnd);
+                }
             }
             WM_NCDESTROY => {
                 // The state dies with run_window's frame: never reach it again.
@@ -1322,9 +1351,9 @@ pub fn run_window(spec: WindowSpec, drv: &mut dyn Driver) -> crate::anyhow::Resu
     }
 }
 
-/// The width of the work area of the monitor under the cursor (where
+/// The size of the work area of the monitor under the cursor (where
 /// `run_window` opens), in the logical px windows are sized in.
-pub fn work_width() -> Option<f32> {
+pub fn work_size() -> Option<(f32, f32)> {
     unsafe {
         let prev = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let mut pt = POINT::default();
@@ -1337,8 +1366,9 @@ pub fn work_width() -> Option<f32> {
         if !prev.0.is_null() {
             SetThreadDpiAwarenessContext(prev);
         }
-        let w = mi.rcWork.right - mi.rcWork.left;
-        (ok && w > 0).then(|| w as f32 / crate::uisize::apply(dpi as f32 / 96.0))
+        let (w, h) = (mi.rcWork.right - mi.rcWork.left, mi.rcWork.bottom - mi.rcWork.top);
+        let s = crate::uisize::apply(dpi as f32 / 96.0);
+        (ok && w > 0 && h > 0).then(|| (w as f32 / s, h as f32 / s))
     }
 }
 
@@ -1374,6 +1404,7 @@ unsafe fn window_loop(spec: &WindowSpec, drv: &mut dyn Driver) -> crate::anyhow:
             frame: core::cell::Cell::new(None),
             lang: core::cell::Cell::new(crate::i18n::generation()),
             title: core::cell::RefCell::new(crate::wind::Title::new(&spec.title)),
+            edge: core::cell::Cell::new(0),
         };
         let hwnd = CreateWindowExW(
             ex_style,

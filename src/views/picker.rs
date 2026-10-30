@@ -50,6 +50,19 @@ fn default_cols(n: usize, tw: f32, half: f32) -> usize {
     (((half - 2.0 * PAD + GAP) / (tw + GAP)).floor() as usize).clamp(1, two)
 }
 
+/// Columns for a picker the user dragged to `w` wide with `view_h` for the
+/// grid: whole tiles only (a tile partly in view does not count), as many
+/// rows as the height holds whole, and the tiles shared equally between the
+/// rows that takes (8 tiles 5 wide: 4 + 4).
+fn snap_cols(n: usize, w: f32, view_h: f32, tw: f32, th: f32, heads: bool) -> usize {
+    let n = n.max(1);
+    let fit_cols = (((w - 2.0 * PAD + GAP) / (tw + GAP)).floor() as usize).clamp(1, n);
+    let line = if heads { GROUP_H } else { 0.0 } + th + GAP;
+    let fit_rows = (((view_h + GAP) / line).floor() as usize).max(1);
+    let rows = n.div_ceil(fit_cols).max(fit_rows).min(n);
+    n.div_ceil(rows)
+}
+
 /// What the grid shows, in content coordinates (y from the grid's top).
 enum Item {
     /// A browser's heading: the first target of the group (for its icon).
@@ -94,6 +107,8 @@ struct Picker {
     cols_at: usize,
     /// The columns before the window opens (see [`default_cols`]).
     start_cols: usize,
+    /// The display's work area (logical px), which the window stays within.
+    screen: (f32, f32),
 }
 
 impl Picker {
@@ -553,6 +568,20 @@ impl Page for Picker {
         self.chosen.is_some() || self.cancel || self.settings
     }
 
+    /// After a drag: exactly whole tiles and the usual margins (see
+    /// [`snap_cols`]), the height fitting the rows (up to the display).
+    fn snap(&mut self, (w, h): (f32, f32)) -> Option<(u32, u32)> {
+        let (tw, th, _) = self.tile();
+        let view_h = h - HEAD_H - 8.0 - FOOT_H;
+        let cols = snap_cols(self.targets.len(), w, view_h, tw, th, !self.by_name());
+        self.w = width_for(cols, tw);
+        self.cols_at = self.cols();
+        self.layout();
+        let most = self.screen.1 - HEAD_H - 8.0 - FOOT_H - 48.0;
+        let view = self.content_h.min(most).max(th);
+        Some((self.w.round() as u32, (HEAD_H + view + 8.0 + FOOT_H).round() as u32))
+    }
+
     fn tick(&mut self) -> bool {
         // "Copied" turns back into "Copy link".
         match self.copied {
@@ -753,8 +782,8 @@ fn build(url: String, source: Option<String>) -> (Picker, (u32, u32), (u32, u32)
     let all = crate::browsers::detect(&cfg);
     let shown: Vec<Target> = all.iter().filter(|t| !t.hidden).cloned().collect();
     let targets = if shown.is_empty() { all } else { shown };
-    let half = crate::wind::work_width().unwrap_or(1920.0) / 2.0;
-    let (mut p, (w, h)) = with(url, source, targets, &cfg, half);
+    let screen = crate::wind::work_size().unwrap_or((1920.0, 1040.0));
+    let (mut p, (w, h)) = with(url, source, targets, &cfg, screen);
     // The size the user dragged it to last time (it wins over the default).
     let min = min_size(&cfg);
     let st = config::load_state();
@@ -766,10 +795,10 @@ fn build(url: String, source: Option<String>) -> (Picker, (u32, u32), (u32, u32)
     (p, (w, h), min)
 }
 
-/// The picker over `targets`, and the window size they want with `half`
-/// (logical px) for half the display's width.
-fn with(url: String, source: Option<String>, targets: Vec<Target>, cfg: &Config, half: f32) -> (Picker, (u32, u32)) {
-    let start_cols = default_cols(targets.len(), tile_of(&cfg.picker_size).0, half);
+/// The picker over `targets`, and the window size they want on a display
+/// whose work area is `screen` (logical px).
+fn with(url: String, source: Option<String>, targets: Vec<Target>, cfg: &Config, screen: (f32, f32)) -> (Picker, (u32, u32)) {
+    let start_cols = default_cols(targets.len(), tile_of(&cfg.picker_size).0, screen.0 / 2.0);
     let mut p = Picker {
         host: crate::router::host_of(&url),
         url,
@@ -795,6 +824,7 @@ fn with(url: String, source: Option<String>, targets: Vec<Target>, cfg: &Config,
         h: 0.0,
         cols_at: 0,
         start_cols,
+        screen,
     };
     let (w, h, view_h) = window_size(cfg, &mut p);
     p.view_h = view_h;
@@ -806,7 +836,7 @@ fn with(url: String, source: Option<String>, targets: Vec<Target>, cfg: &Config,
 /// `k`, with the Add rule sheet open or not, as drawn.
 #[cfg(all(test, windows))]
 pub(super) fn shot(url: &str, source: &str, targets: Vec<Target>, cfg: &Config, sheet: bool, k: f32) -> crate::pixbuf::PixBuf {
-    let (mut p, (w, h)) = with(url.into(), Some(source.into()), targets, cfg, 960.0);
+    let (mut p, (w, h)) = with(url.into(), Some(source.into()), targets, cfg, (1920.0, 1040.0));
     p.select(0);
     if sheet {
         p.open_sheet();
@@ -1129,6 +1159,61 @@ mod size_tests {
         assert_eq!(default_cols(1, TW, 960.0), 1);
         assert_eq!(width_for(1, TW), MIN_W);
         assert_eq!(default_cols(0, TW, 960.0), 1);
+    }
+
+    // Snapping a dragged picker: 8 medium tiles, A to Z (no group headers).
+    const TH: f32 = 128.0;
+    const ROW: f32 = TH; // one row of grid
+    const ROWS2: f32 = 2.0 * TH + 10.0;
+
+    #[test]
+    fn dragged_past_the_last_tile_shrinks_back_to_it() {
+        // 9.5 tiles' worth for 8 tiles: one row of 8 (1050 px).
+        assert_eq!(snap_cols(8, 1250.0, ROW, TW, TH, false), 8);
+        assert_eq!(width_for(8, TW), 1050.0);
+    }
+
+    #[test]
+    fn dragged_into_two_rows_shares_them_equally() {
+        // Narrower than 8 tiles: two rows, 4 + 4 (not 7 + 1).
+        assert_eq!(snap_cols(8, 1000.0, ROW, TW, TH, false), 4);
+        // Taller by a whole row at full width: the same.
+        assert_eq!(snap_cols(8, 1050.0, ROWS2, TW, TH, false), 4);
+        // Taller by less than a row: still one.
+        assert_eq!(snap_cols(8, 1050.0, ROWS2 - 20.0, TW, TH, false), 8);
+        // 9 tiles: 5 + 4.
+        assert_eq!(snap_cols(9, 800.0, ROW, TW, TH, false), 5);
+    }
+
+    #[test]
+    fn a_partly_shown_tile_does_not_count() {
+        // 9 tiles in two rows of 5 (666 px); dragged to show half a sixth.
+        assert_eq!(width_for(5, TW), 666.0);
+        assert_eq!(snap_cols(9, 666.0 + 64.0, ROWS2, TW, TH, false), 5);
+        // Showing all of it (and a bit): the next shape that has whole rows.
+        assert_eq!(snap_cols(9, 1178.0 + 20.0, ROW, TW, TH, false), 9);
+    }
+
+    #[test]
+    fn group_headers_count_in_the_rows() {
+        // By browser each line has a 30 px heading: 2 x 128 + 10 is not two lines.
+        assert_eq!(snap_cols(8, 1050.0, ROWS2, TW, TH, true), 8);
+        assert_eq!(snap_cols(8, 1050.0, ROWS2 + 2.0 * 30.0, TW, TH, true), 4);
+    }
+
+    #[test]
+    fn one_column() {
+        assert_eq!(snap_cols(5, 150.0, ROW, TW, TH, false), 1);
+        assert_eq!(snap_cols(1, 2000.0, 900.0, TW, TH, false), 1);
+    }
+
+    #[test]
+    fn scale_does_not_change_the_shape() {
+        // At 150 % the window reports physical px; the host divides by the
+        // scale first, so 1575 x 192 physical px is the 1050 x 128 grid.
+        let k = 1.5;
+        assert_eq!(snap_cols(8, 1575.0 / k, 192.0 / k, TW, TH, false), 8);
+        assert_eq!(snap_cols(8, 1500.0 / k, 192.0 / k, TW, TH, false), 4);
     }
 
     #[test]
