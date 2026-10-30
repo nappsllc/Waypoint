@@ -52,16 +52,17 @@ fn default_cols(n: usize, tw: f32, half: f32) -> usize {
 
 /// Columns for a picker the user dragged to `w` wide (`None`: the width
 /// was not dragged) with `view_h` for the grid (`None`: nor the height):
-/// whole tiles only (a tile partly in view does not count), as many rows as
-/// the height holds whole, and the tiles shared equally between the rows
-/// that takes (8 tiles 5 wide: 4 + 4).
+/// whole tiles only (a tile partly in view does not count). A dragged width
+/// keeps the columns it shows even if the last row is short (8 tiles 7
+/// wide: 7 + 1); a dragged height alone shares the tiles equally between
+/// the rows it holds whole (8 tiles in two rows: 4 + 4).
 fn snap_cols(n: usize, w: Option<f32>, view_h: Option<f32>, tw: f32, th: f32, heads: bool) -> usize {
     let n = n.max(1);
     let fit_cols = w.map_or(n, |w| (((w - 2.0 * PAD + GAP) / (tw + GAP)).floor() as usize).clamp(1, n));
     let line = if heads { GROUP_H } else { 0.0 } + th + GAP;
     let fit_rows = view_h.map_or(1, |v| (((v + GAP) / line).floor() as usize).max(1));
-    let rows = n.div_ceil(fit_cols).max(fit_rows).min(n);
-    n.div_ceil(rows)
+    let by_rows = n.div_ceil(fit_rows.min(n));
+    if w.is_some() { fit_cols.min(by_rows) } else { by_rows }
 }
 
 /// What the grid shows, in content coordinates (y from the grid's top).
@@ -1185,18 +1186,20 @@ mod size_tests {
     }
 
     #[test]
-    fn dragged_into_two_rows_shares_them_equally() {
-        // Narrower than 8 tiles: two rows, 4 + 4 (not 7 + 1).
-        assert_eq!(snap_cols(8, Some(1000.0), None, TW, TH, false), 4);
-        // Taller by a whole row: the same.
+    fn dragged_into_two_rows() {
+        // Narrower than 8 tiles: as many as show whole, 7 + 1.
+        assert_eq!(snap_cols(8, Some(1000.0), None, TW, TH, false), 7);
+        // Taller by a whole row (width as it was): 4 + 4.
         assert_eq!(snap_cols(8, None, Some(ROWS2), TW, TH, false), 4);
         assert_eq!(snap_cols(8, Some(1050.0), Some(ROWS2), TW, TH, false), 4);
         // Taller by less than a row: still one.
         assert_eq!(snap_cols(8, None, Some(ROWS2 - 20.0), TW, TH, false), 8);
         // Shorter again: back to one row, whatever the width.
         assert_eq!(snap_cols(8, None, Some(ROW), TW, TH, false), 8);
-        // 9 tiles: 5 + 4.
-        assert_eq!(snap_cols(9, Some(800.0), None, TW, TH, false), 5);
+        // 9 tiles, 6 showing whole: 6 + 3.
+        assert_eq!(snap_cols(9, Some(800.0), None, TW, TH, false), 6);
+        // 9 tiles, height alone for two rows: 5 + 4.
+        assert_eq!(snap_cols(9, None, Some(ROWS2), TW, TH, false), 5);
     }
 
     #[test]
@@ -1204,6 +1207,8 @@ mod size_tests {
         // 9 tiles in two rows of 5 (666 px); dragged to show half a sixth.
         assert_eq!(width_for(5, TW), 666.0);
         assert_eq!(snap_cols(9, Some(666.0 + 64.0), None, TW, TH, false), 5);
+        // All of the sixth: 6 + 3.
+        assert_eq!(snap_cols(9, Some(666.0 + 128.0), None, TW, TH, false), 6);
         // Showing all of the ninth (and a bit): one row.
         assert_eq!(snap_cols(9, Some(1178.0 + 20.0), None, TW, TH, false), 9);
     }
@@ -1235,7 +1240,7 @@ mod size_tests {
         // scale first, so 1575 px wide is the 1050 px grid of 8.
         let k = 1.5;
         assert_eq!(snap_cols(8, Some(1575.0 / k), None, TW, TH, false), 8);
-        assert_eq!(snap_cols(8, Some(1500.0 / k), None, TW, TH, false), 4);
+        assert_eq!(snap_cols(8, Some(1500.0 / k), None, TW, TH, false), 7);
     }
 
     #[test]
