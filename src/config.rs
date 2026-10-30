@@ -65,6 +65,9 @@ pub struct Config {
     pub custom_browsers: Vec<CustomBrowser>,
     /// Target ids hidden from the picker.
     pub hidden: Vec<String>,
+    /// Browsers (by name) whose tiles start a new line in the picker
+    /// grouped by browser.
+    pub new_line: Vec<String>,
     /// Unwrap Outlook Safe Links, Google/Facebook/YouTube redirects.
     pub unwrap_links: bool,
     /// "system", "dark" or "light".
@@ -91,6 +94,7 @@ impl Default for Config {
             rules: vec![],
             custom_browsers: vec![],
             hidden: vec![],
+            new_line: vec![],
             unwrap_links: true,
             theme: "system".into(),
             accent: String::new(),
@@ -349,6 +353,7 @@ impl Config {
             ("rules", Value::Arr(self.rules.iter().map(Rule::to_json).collect())),
             ("customBrowsers", Value::Arr(self.custom_browsers.iter().map(CustomBrowser::to_json).collect())),
             ("hidden", strings(&self.hidden)),
+            ("newLine", strings(&self.new_line)),
             ("unwrapLinks", self.unwrap_links.into()),
             ("theme", self.theme.as_str().into()),
             ("accent", self.accent.as_str().into()),
@@ -371,6 +376,7 @@ impl Config {
             rules: list_of(v, "rules", |r| Rule::from_json(r, legacy)).unwrap_or(d.rules),
             custom_browsers: list_of(v, "customBrowsers", CustomBrowser::from_json).unwrap_or(d.custom_browsers),
             hidden: list_of(v, "hidden", s).unwrap_or(d.hidden),
+            new_line: list_of(v, "newLine", s).unwrap_or(d.new_line),
             unwrap_links: b("unwrapLinks", d.unwrap_links),
             theme: str_of(v, "theme").unwrap_or(d.theme),
             accent: str_of(v, "accent").unwrap_or(d.accent),
@@ -442,6 +448,7 @@ mod tests {
         c.default_target = Some("chrome:Default".into());
         c.rules.push(Rule { kind: RuleKind::Source, pattern: "outlook".into(), target: "x".into(), enabled: false, route_all: true, minutes: 5 });
         c.custom_browsers.push(CustomBrowser { name: "N".into(), path: "/p".into(), args: "--a {url}".into() });
+        c.new_line = vec!["Edge".into(), "Firefox".into()];
         let back = Config::from_json(&json::parse(&c.to_json().pretty()).unwrap());
         assert_eq!(back.to_json(), c.to_json());
         // Unknown and missing keys: defaults.

@@ -719,6 +719,9 @@ impl Settings {
             ui.seg("picker_group", &labels, &mut o, tok);
         });
         self.cfg.picker_group = ORDERS[o.min(ORDERS.len() - 1)].0.into();
+        if self.cfg.picker_group == "browser" {
+            self.line_breaks(ui, tok);
+        }
 
         sec(ui, tok, tr!("settings.tray"));
         srow(ui, tok, tr!("settings.tray.keep"), Some(TRAY_HELP.get()), |ui| {
@@ -922,6 +925,46 @@ impl Settings {
         y += 30.0;
         ui.text_at(11.0, tr!("about.made"), ui.px(x), ui.px(y), tok.tx3, false);
         ui.text_at(11.0, tr!("about.license"), ui.px(x), ui.px(y + 17.0), tok.tx3, false);
+    }
+
+    /// Grouped by browser: which browsers start a new line of tiles in the
+    /// picker, a checkbox each with the return glyph (the first browser
+    /// starts one anyway).
+    fn line_breaks(&mut self, ui: &mut Ui, tok: &Tok) {
+        let mut names: Vec<String> = Vec::new();
+        for t in &self.targets {
+            if !names.contains(&t.browser) {
+                names.push(t.browser.clone());
+            }
+        }
+        if names.len() < 2 {
+            return;
+        }
+        srow(ui, tok, tr!("settings.picker.breaks"), Some(tr!("settings.picker.breaks_help")), |_| {});
+        let b = ui.bounds();
+        let (mut x, mut y) = (b.x, ui.cursor_y());
+        for (i, name) in names.iter().enumerate().skip(1) {
+            let icon = 14.0;
+            let w = (16.0 + 8.0 + ui.text_w(12.0, name) + 6.0 + icon).ceil();
+            if x > b.x && x + w > b.x1() {
+                (x, y) = (b.x, y + CTL + 6.0);
+            }
+            let mut on = self.cfg.new_line.contains(name);
+            ui.area(FRect { x, y, w, h: CTL }, |ui| ui.row(|ui| ui.checkbox(&format!("new_line{i}"), name, &mut on, tok)));
+            let k = if ui.enabled { 1.0 } else { 0.4 };
+            let (ix, iy, is) = (ui.px(x + w - icon), ui.px(y + (CTL - icon) / 2.0), ui.px(icon));
+            crate::icon_path::draw_icon(&mut ui.fb, "enter", ix, iy, is, tok.tx3.fade(k));
+            if on != self.cfg.new_line.contains(name) {
+                if on {
+                    self.cfg.new_line.push(name.clone());
+                } else {
+                    self.cfg.new_line.retain(|n| n != name);
+                }
+            }
+            x += w + 18.0;
+        }
+        let end = y + CTL + 10.0;
+        ui.space((end - ui.cursor_y()).max(0.0));
     }
 
     // --- One profile --------------------------------------------------------

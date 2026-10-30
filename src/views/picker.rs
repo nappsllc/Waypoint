@@ -35,15 +35,83 @@ fn width_for(cols: usize, tw: f32) -> f32 {
     (2.0 * PAD + cols as f32 * (tw + GAP) - GAP).max(MIN_W)
 }
 
-/// Columns for `n` tiles `tw` wide when the user has not sized the picker:
-/// one row while it stays within `half` (half the display's width), else
-/// two equal rows (7 = 4 + 3); if even those are wider, as many as fit.
-fn default_cols(n: usize, tw: f32, half: f32) -> usize {
-    let n = n.max(1);
-    if width_for(n, tw) <= half {
-        return n;
+/// Where tiles go: groups of tiles flowed into a number of columns.
+struct Flow {
+    /// Each group's heading, at its first tile's x.
+    heads: Vec<(f32, f32)>,
+    /// Each group's tiles.
+    tiles: Vec<Vec<FRect>>,
+    /// The grid's height (no gap below the last row).
+    height: f32,
+    /// Rows of tiles.
+    rows: usize,
+}
+
+/// `groups` (each one's tile count and whether it starts a new line) in
+/// `cols` columns of `tw`x`th` tiles, a heading over each group when
+/// `heads`. Groups flow like words: one that fits in what is left of the
+/// line goes beside the one before it; a longer one, or one that asks to,
+/// starts a line, and a group longer than the line wraps under its heading.
+fn flow(groups: &[(usize, bool)], cols: usize, tw: f32, th: f32, heads: bool) -> Flow {
+    let cols = cols.max(1);
+    let mut f = Flow { heads: Vec::new(), tiles: Vec::new(), height: 0.0, rows: 0 };
+    let (mut y, mut col) = (0.0f32, 0usize);
+    let line_h = |rows: usize| (if heads { GROUP_H } else { 0.0 }) + rows as f32 * (th + GAP);
+    let (mut cur_h, mut cur_rows) = (0.0f32, 0usize);
+    for &(len, new_line) in groups {
+        if col > 0 && (new_line || col + len > cols) {
+            y += cur_h;
+            f.rows += cur_rows;
+            (col, cur_h, cur_rows) = (0, 0.0, 0);
+        }
+        let x0 = col as f32 * (tw + GAP);
+        f.heads.push((x0, y));
+        let ty = y + if heads { GROUP_H } else { 0.0 };
+        let span = if col == 0 { cols } else { cols - col };
+        f.tiles.push(
+            (0..len)
+                .map(|k| FRect { x: x0 + (k % span) as f32 * (tw + GAP), y: ty + (k / span) as f32 * (th + GAP), w: tw, h: th })
+                .collect(),
+        );
+        let rows = len.div_ceil(span);
+        cur_h = cur_h.max(line_h(rows));
+        cur_rows = cur_rows.max(rows);
+        col += len.min(span);
+        if rows > 1 || col >= cols {
+            y += cur_h;
+            f.rows += cur_rows;
+            (col, cur_h, cur_rows) = (0, 0.0, 0);
+        }
     }
-    let two = n.div_ceil(2);
+    f.height = (y + cur_h - GAP).max(0.0);
+    f.rows += cur_rows;
+    f
+}
+
+/// The most tiles on one line: the longest run between new lines.
+fn widest(groups: &[(usize, bool)]) -> usize {
+    let (mut most, mut run) = (0, 0);
+    for &(len, new_line) in groups {
+        if new_line {
+            run = 0;
+        }
+        run += len;
+        most = most.max(run);
+    }
+    most.max(1)
+}
+
+/// Columns for `groups` of `tw`x`th` tiles when the user has not sized the
+/// picker: each line in one row while that stays within `half` (half the
+/// display's width), else the narrowest grid with at most twice the rows
+/// (7 = 4 + 3); if even that is wider, as many as fit.
+fn default_cols(groups: &[(usize, bool)], tw: f32, th: f32, heads: bool, half: f32) -> usize {
+    let m = widest(groups);
+    if width_for(m, tw) <= half {
+        return m;
+    }
+    let most = 2 * flow(groups, m, tw, th, heads).rows;
+    let two = (1..=m).find(|&c| flow(groups, c, tw, th, heads).rows <= most).unwrap_or(m);
     if width_for(two, tw) <= half {
         return two;
     }
@@ -54,14 +122,12 @@ fn default_cols(n: usize, tw: f32, half: f32) -> usize {
 /// was not dragged) with `view_h` for the grid (`None`: nor the height):
 /// whole tiles only (a tile partly in view does not count). A dragged width
 /// keeps the columns it shows even if the last row is short (8 tiles 7
-/// wide: 7 + 1); a dragged height alone shares the tiles equally between
-/// the rows it holds whole (8 tiles in two rows: 4 + 4).
-fn snap_cols(n: usize, w: Option<f32>, view_h: Option<f32>, tw: f32, th: f32, heads: bool) -> usize {
-    let n = n.max(1);
-    let fit_cols = w.map_or(n, |w| (((w - 2.0 * PAD + GAP) / (tw + GAP)).floor() as usize).clamp(1, n));
-    let line = if heads { GROUP_H } else { 0.0 } + th + GAP;
-    let fit_rows = view_h.map_or(1, |v| (((v + GAP) / line).floor() as usize).max(1));
-    let by_rows = n.div_ceil(fit_rows.min(n));
+/// wide: 7 + 1); a dragged height alone takes the narrowest grid whose
+/// rows it holds whole (8 tiles in two rows: 4 + 4).
+fn snap_cols(groups: &[(usize, bool)], w: Option<f32>, view_h: Option<f32>, tw: f32, th: f32, heads: bool) -> usize {
+    let m = widest(groups);
+    let fit_cols = w.map_or(m, |w| (((w - 2.0 * PAD + GAP) / (tw + GAP)).floor() as usize).clamp(1, m));
+    let by_rows = view_h.map_or(m, |v| (1..=m).find(|&c| flow(groups, c, tw, th, heads).height <= v + 0.5).unwrap_or(m));
     if w.is_some() { fit_cols.min(by_rows) } else { by_rows }
 }
 
@@ -135,9 +201,8 @@ impl Picker {
     }
 
     /// Lay the tiles out for the current grouping.
-    fn layout(&mut self) {
-        let (tw, th, _) = self.tile();
-        let cols = self.cols();
+    /// The tiles' groups in order: one per browser, or all A to Z.
+    fn groups(&self) -> Vec<(String, Vec<usize>)> {
         let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
         if self.by_name() {
             let mut all: Vec<usize> = (0..self.targets.len()).collect();
@@ -151,44 +216,35 @@ impl Picker {
                 }
             }
         }
+        groups
+    }
+
+    /// Each group's tile count, and whether it starts a new line.
+    fn group_sizes(&self) -> Vec<(usize, bool)> {
+        let by_name = self.by_name();
+        self.groups().iter().map(|(b, l)| (l.len(), !by_name && self.cfg.new_line.contains(b))).collect()
+    }
+
+    /// Lay the tiles out for the current grouping.
+    fn layout(&mut self) {
+        let (tw, th, _) = self.tile();
+        let groups = self.groups();
+        let heads = !self.by_name();
+        let f = flow(&self.group_sizes(), self.cols(), tw, th, heads);
         let keep = self.order.get(self.sel).copied();
         self.items.clear();
         self.order.clear();
-        // Groups flow like words: a group that fits in what is left of the
-        // line goes beside the one before it; a longer one starts a line.
-        let (mut y, mut col) = (0.0f32, 0usize);
-        let heads = !self.by_name();
-        let line_h = |rows: usize| (if heads { GROUP_H } else { 0.0 }) + rows as f32 * (th + GAP);
-        let mut cur_h = 0.0f32;
-        for (_, list) in &groups {
-            if col > 0 && col + list.len() > cols {
-                y += cur_h;
-                col = 0;
-                cur_h = 0.0;
-            }
-            let x0 = col as f32 * (tw + GAP);
+        for (g, (_, list)) in groups.iter().enumerate() {
             if heads {
-                self.items.push(Item::Head { x: x0, y, t: list[0] });
+                let (x, y) = f.heads[g];
+                self.items.push(Item::Head { x, y, t: list[0] });
             }
-            let ty = y + if heads { GROUP_H } else { 0.0 };
-            let span = if col == 0 { cols } else { cols - col };
             for (k, &t) in list.iter().enumerate() {
-                let (c, row) = (k % span, k / span);
-                let r = FRect { x: x0 + c as f32 * (tw + GAP), y: ty + row as f32 * (th + GAP), w: tw, h: th };
-                self.items.push(Item::Tile { r, t, n: self.order.len() });
+                self.items.push(Item::Tile { r: f.tiles[g][k], t, n: self.order.len() });
                 self.order.push(t);
             }
-            let rows = list.len().div_ceil(span);
-            cur_h = cur_h.max(line_h(rows));
-            col += list.len().min(span);
-            if rows > 1 || col >= cols {
-                y += cur_h;
-                col = 0;
-                cur_h = 0.0;
-            }
         }
-        y += cur_h;
-        self.content_h = (y - GAP).max(0.0);
+        self.content_h = f.height;
         self.sel = keep.and_then(|t| self.order.iter().position(|&o| o == t)).unwrap_or(0);
     }
 
@@ -581,7 +637,7 @@ impl Page for Picker {
         let dragged = |a: f32, b: f32| (a - b).abs() >= 1.0;
         let w_in = dragged(w, self.settled.0).then_some(w);
         let view_in = dragged(h, self.settled.1).then_some(h - HEAD_H - 8.0 - FOOT_H);
-        let cols = snap_cols(self.targets.len(), w_in, view_in, tw, th, !self.by_name());
+        let cols = snap_cols(&self.group_sizes(), w_in, view_in, tw, th, !self.by_name());
         self.w = width_for(cols, tw);
         self.cols_at = self.cols();
         self.layout();
@@ -809,7 +865,6 @@ fn build(url: String, source: Option<String>) -> (Picker, (u32, u32), (u32, u32)
 /// The picker over `targets`, and the window size they want on a display
 /// whose work area is `screen` (logical px).
 fn with(url: String, source: Option<String>, targets: Vec<Target>, cfg: &Config, screen: (f32, f32)) -> (Picker, (u32, u32)) {
-    let start_cols = default_cols(targets.len(), tile_of(&cfg.picker_size).0, screen.0 / 2.0);
     let mut p = Picker {
         host: crate::router::host_of(&url),
         url,
@@ -834,10 +889,12 @@ fn with(url: String, source: Option<String>, targets: Vec<Target>, cfg: &Config,
         w: 0.0,
         h: 0.0,
         cols_at: 0,
-        start_cols,
+        start_cols: 1,
         screen,
         settled: (0.0, 0.0),
     };
+    let (tw, th, _) = p.tile();
+    p.start_cols = default_cols(&p.group_sizes(), tw, th, !p.by_name(), screen.0 / 2.0);
     let (w, h, view_h) = window_size(cfg, &mut p);
     p.view_h = view_h;
     p.cols_at = p.cols();
@@ -1140,37 +1197,42 @@ mod size_tests {
     // Medium tiles: 118 wide, so n tiles take 36 + 128n - 10 px.
     const TW: f32 = 118.0;
 
+    /// `n` tiles in one group (A to Z).
+    fn one(n: usize) -> Vec<(usize, bool)> {
+        vec![(n, false)]
+    }
+
     #[test]
     fn one_row_while_it_fits_half_the_display() {
         // 1920 px display: half is 960, which holds 7 tiles (922 px).
-        assert_eq!(default_cols(3, TW, 960.0), 3);
-        assert_eq!(default_cols(7, TW, 960.0), 7);
+        assert_eq!(default_cols(&one(3), TW, TH, false, 960.0), 3);
+        assert_eq!(default_cols(&one(7), TW, TH, false, 960.0), 7);
         assert_eq!(width_for(7, TW), 922.0);
     }
 
     #[test]
     fn two_equal_rows_past_half() {
         // 8 tiles (1050 px) are past 960: two rows of 4.
-        assert_eq!(default_cols(8, TW, 960.0), 4);
+        assert_eq!(default_cols(&one(8), TW, TH, false, 960.0), 4);
         // Odd counts split with the extra tile on the first row.
-        assert_eq!(default_cols(9, TW, 960.0), 5);
-        assert_eq!(default_cols(7, TW, 800.0), 4);
-        assert_eq!(default_cols(14, TW, 960.0), 7);
+        assert_eq!(default_cols(&one(9), TW, TH, false, 960.0), 5);
+        assert_eq!(default_cols(&one(7), TW, TH, false, 800.0), 4);
+        assert_eq!(default_cols(&one(14), TW, TH, false, 960.0), 7);
     }
 
     #[test]
     fn as_many_as_fit_when_two_rows_are_still_wider() {
         // 20 tiles: two rows of 10 (1306 px) are past 960, which holds 7.
-        assert_eq!(default_cols(20, TW, 960.0), 7);
+        assert_eq!(default_cols(&one(20), TW, TH, false, 960.0), 7);
         // A tiny display still gets one column.
-        assert_eq!(default_cols(5, TW, 100.0), 1);
+        assert_eq!(default_cols(&one(5), TW, TH, false, 100.0), 1);
     }
 
     #[test]
     fn never_narrower_than_the_header() {
-        assert_eq!(default_cols(1, TW, 960.0), 1);
+        assert_eq!(default_cols(&one(1), TW, TH, false, 960.0), 1);
         assert_eq!(width_for(1, TW), MIN_W);
-        assert_eq!(default_cols(0, TW, 960.0), 1);
+        assert_eq!(default_cols(&one(0), TW, TH, false, 960.0), 1);
     }
 
     // Snapping a dragged picker: 8 medium tiles, A to Z (no group headers).
@@ -1181,57 +1243,57 @@ mod size_tests {
     #[test]
     fn dragged_past_the_last_tile_shrinks_back_to_it() {
         // 9.5 tiles' worth for 8 tiles: one row of 8 (1050 px).
-        assert_eq!(snap_cols(8, Some(1250.0), None, TW, TH, false), 8);
+        assert_eq!(snap_cols(&one(8), Some(1250.0), None, TW, TH, false), 8);
         assert_eq!(width_for(8, TW), 1050.0);
     }
 
     #[test]
     fn dragged_into_two_rows() {
         // Narrower than 8 tiles: as many as show whole, 7 + 1.
-        assert_eq!(snap_cols(8, Some(1000.0), None, TW, TH, false), 7);
+        assert_eq!(snap_cols(&one(8), Some(1000.0), None, TW, TH, false), 7);
         // Taller by a whole row (width as it was): 4 + 4.
-        assert_eq!(snap_cols(8, None, Some(ROWS2), TW, TH, false), 4);
-        assert_eq!(snap_cols(8, Some(1050.0), Some(ROWS2), TW, TH, false), 4);
+        assert_eq!(snap_cols(&one(8), None, Some(ROWS2), TW, TH, false), 4);
+        assert_eq!(snap_cols(&one(8), Some(1050.0), Some(ROWS2), TW, TH, false), 4);
         // Taller by less than a row: still one.
-        assert_eq!(snap_cols(8, None, Some(ROWS2 - 20.0), TW, TH, false), 8);
+        assert_eq!(snap_cols(&one(8), None, Some(ROWS2 - 20.0), TW, TH, false), 8);
         // Shorter again: back to one row, whatever the width.
-        assert_eq!(snap_cols(8, None, Some(ROW), TW, TH, false), 8);
+        assert_eq!(snap_cols(&one(8), None, Some(ROW), TW, TH, false), 8);
         // 9 tiles, 6 showing whole: 6 + 3.
-        assert_eq!(snap_cols(9, Some(800.0), None, TW, TH, false), 6);
+        assert_eq!(snap_cols(&one(9), Some(800.0), None, TW, TH, false), 6);
         // 9 tiles, height alone for two rows: 5 + 4.
-        assert_eq!(snap_cols(9, None, Some(ROWS2), TW, TH, false), 5);
+        assert_eq!(snap_cols(&one(9), None, Some(ROWS2), TW, TH, false), 5);
     }
 
     #[test]
     fn a_partly_shown_tile_does_not_count() {
         // 9 tiles in two rows of 5 (666 px); dragged to show half a sixth.
         assert_eq!(width_for(5, TW), 666.0);
-        assert_eq!(snap_cols(9, Some(666.0 + 64.0), None, TW, TH, false), 5);
+        assert_eq!(snap_cols(&one(9), Some(666.0 + 64.0), None, TW, TH, false), 5);
         // All of the sixth: 6 + 3.
-        assert_eq!(snap_cols(9, Some(666.0 + 128.0), None, TW, TH, false), 6);
+        assert_eq!(snap_cols(&one(9), Some(666.0 + 128.0), None, TW, TH, false), 6);
         // Showing all of the ninth (and a bit): one row.
-        assert_eq!(snap_cols(9, Some(1178.0 + 20.0), None, TW, TH, false), 9);
+        assert_eq!(snap_cols(&one(9), Some(1178.0 + 20.0), None, TW, TH, false), 9);
     }
 
     #[test]
     fn only_what_was_dragged_counts() {
         // A tall window made wider (its height not dragged) gets columns.
-        assert_eq!(snap_cols(8, Some(1100.0), None, TW, TH, false), 8);
+        assert_eq!(snap_cols(&one(8), Some(1100.0), None, TW, TH, false), 8);
         // Both dragged (a corner): the larger number of rows wins.
-        assert_eq!(snap_cols(8, Some(1100.0), Some(ROWS2), TW, TH, false), 4);
+        assert_eq!(snap_cols(&one(8), Some(1100.0), Some(ROWS2), TW, TH, false), 4);
     }
 
     #[test]
     fn group_headers_count_in_the_rows() {
         // By browser each line has a 30 px heading: 2 x 128 + 10 is not two lines.
-        assert_eq!(snap_cols(8, None, Some(ROWS2), TW, TH, true), 8);
-        assert_eq!(snap_cols(8, None, Some(ROWS2 + 2.0 * 30.0), TW, TH, true), 4);
+        assert_eq!(snap_cols(&one(8), None, Some(ROWS2), TW, TH, true), 8);
+        assert_eq!(snap_cols(&one(8), None, Some(ROWS2 + 2.0 * 30.0), TW, TH, true), 4);
     }
 
     #[test]
     fn one_column() {
-        assert_eq!(snap_cols(5, Some(150.0), None, TW, TH, false), 1);
-        assert_eq!(snap_cols(1, Some(2000.0), Some(900.0), TW, TH, false), 1);
+        assert_eq!(snap_cols(&one(5), Some(150.0), None, TW, TH, false), 1);
+        assert_eq!(snap_cols(&one(1), Some(2000.0), Some(900.0), TW, TH, false), 1);
     }
 
     #[test]
@@ -1239,14 +1301,55 @@ mod size_tests {
         // At 150 % the window reports physical px; the host divides by the
         // scale first, so 1575 px wide is the 1050 px grid of 8.
         let k = 1.5;
-        assert_eq!(snap_cols(8, Some(1575.0 / k), None, TW, TH, false), 8);
-        assert_eq!(snap_cols(8, Some(1500.0 / k), None, TW, TH, false), 7);
+        assert_eq!(snap_cols(&one(8), Some(1575.0 / k), None, TW, TH, false), 8);
+        assert_eq!(snap_cols(&one(8), Some(1500.0 / k), None, TW, TH, false), 7);
+    }
+
+    // Chrome 3, Edge 2, Firefox 1, by browser.
+    const BROWSERS: [(usize, bool); 3] = [(3, false), (2, false), (1, false)];
+
+    #[test]
+    fn browsers_flow_side_by_side_without_breaks() {
+        let f = flow(&BROWSERS, 6, TW, TH, true);
+        assert_eq!((f.rows, f.heads[1], f.heads[2]), (1, (384.0, 0.0), (640.0, 0.0)));
+        assert_eq!(widest(&BROWSERS), 6);
+    }
+
+    #[test]
+    fn a_browser_can_start_a_new_line() {
+        // Chrome 000 / Edge 00 / Firefox 0.
+        let g = [(3, false), (2, true), (1, true)];
+        assert_eq!(widest(&g), 3);
+        let f = flow(&g, 3, TW, TH, true);
+        let line = 30.0 + TH + 10.0;
+        assert_eq!((f.rows, f.heads[1], f.heads[2]), (3, (0.0, line), (0.0, 2.0 * line)));
+        assert_eq!(f.height, 3.0 * line - 10.0);
+        // The default is as wide as the widest line, and snapping never
+        // goes wider than that.
+        assert_eq!(default_cols(&g, TW, TH, true, 960.0), 3);
+        assert_eq!(snap_cols(&g, Some(1050.0), None, TW, TH, true), 3);
+        // Only Edge breaks: Chrome alone, then Edge and Firefox side by side.
+        let g = [(3, false), (2, true), (1, false)];
+        let f = flow(&g, 3, TW, TH, true);
+        assert_eq!((f.rows, f.heads[2]), (2, (256.0, line)));
+    }
+
+    #[test]
+    fn a_broken_line_wider_than_the_window_wraps() {
+        // 5 Chrome profiles in 3 columns: two rows under one heading.
+        let g = [(5, false), (2, true)];
+        let f = flow(&g, 3, TW, TH, true);
+        assert_eq!(f.rows, 3);
+        assert_eq!(f.tiles[0][3], FRect { x: 0.0, y: 30.0 + TH + 10.0, w: TW, h: TH });
+        // Dragging the height alone to two lines' worth: as narrow as fits.
+        let two = flow(&g, 5, TW, TH, true).height;
+        assert_eq!(snap_cols(&g, None, Some(two), TW, TH, true), 5);
     }
 
     #[test]
     fn tile_size_counts() {
         // Large tiles (144): 6 take 898 px, 7 take 1052.
-        assert_eq!(default_cols(6, 144.0, 960.0), 6);
-        assert_eq!(default_cols(7, 144.0, 960.0), 4);
+        assert_eq!(default_cols(&one(6), 144.0, 156.0, false, 960.0), 6);
+        assert_eq!(default_cols(&one(7), 144.0, 156.0, false, 960.0), 4);
     }
 }
