@@ -41,6 +41,20 @@ $bin = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\make
 if (-not $bin) { throw 'makeappx.exe not found (install the Windows 10/11 SDK)' }
 $sdk = $bin.DirectoryName
 
+# The images have qualified names (scale-200, targetsize-24_altform-unplated,
+# ...), which Windows only finds through resources.pri; without it the
+# taskbar falls back to the plain logo on a plated square.
+$pricfg = 'dist\priconfig.xml'
+& "$sdk\makepri.exe" createconfig /cf $pricfg /dq lang-en-US /pv 10.0.0 /o
+if ($LASTEXITCODE) { throw "makepri createconfig failed ($LASTEXITCODE)" }
+# One resources.pri: per-scale and per-language packs are for bundles.
+$x = [xml](Get-Content $pricfg -Raw)
+$x.SelectNodes('//packaging') | ForEach-Object { [void]$_.ParentNode.RemoveChild($_) }
+$x.Save((Resolve-Path $pricfg).Path)
+& "$sdk\makepri.exe" new /pr $stage /cf $pricfg /mn "$stage\AppxManifest.xml" /of "$stage\resources.pri" /o
+if ($LASTEXITCODE) { throw "makepri new failed ($LASTEXITCODE)" }
+Remove-Item $pricfg -Force
+
 & "$sdk\makeappx.exe" pack /o /d $stage /p $out
 if ($LASTEXITCODE) { throw "makeappx failed ($LASTEXITCODE)" }
 Write-Host "wrote $out"
