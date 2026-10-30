@@ -266,8 +266,8 @@ impl Settings {
             Ok(()) => self.saved = now,
             Err(e) => return self.say(tr!("settings.save_failed", error = e), true),
         }
-        // A new tile size: the picker sizes itself again.
-        if before.picker_size != self.cfg.picker_size {
+        // A new tile size or new line breaks: the picker sizes itself again.
+        if before.picker_size != self.cfg.picker_size || before.new_line != self.cfg.new_line {
             let mut st = config::load_state();
             st.picker_window = None;
             let _ = config::save_state(&st);
