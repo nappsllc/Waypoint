@@ -14,7 +14,6 @@ const PAD: f32 = 18.0;
 const HEAD_H: f32 = 60.0;
 const GROUP_H: f32 = 30.0;
 const GAP: f32 = 10.0;
-const COLS: usize = 5;
 const FOOT_H: f32 = 52.0;
 const CTL: f32 = 28.0;
 const GROUPS: [(&str, Key); 2] = [("browser", key!("common.by_browser")), ("name", key!("common.a_to_z"))];
@@ -26,6 +25,29 @@ fn tile_of(size: &str) -> (f32, f32, f32) {
         "large" => (144.0, 156.0, 72.0),
         _ => (118.0, 128.0, 54.0),
     }
+}
+
+/// The narrowest the picker gets: room for the header's controls.
+const MIN_W: f32 = 480.0;
+
+/// Window width for `cols` tiles `tw` wide.
+fn width_for(cols: usize, tw: f32) -> f32 {
+    (2.0 * PAD + cols as f32 * (tw + GAP) - GAP).max(MIN_W)
+}
+
+/// Columns for `n` tiles `tw` wide when the user has not sized the picker:
+/// one row while it stays within `half` (half the display's width), else
+/// two equal rows (7 = 4 + 3); if even those are wider, as many as fit.
+fn default_cols(n: usize, tw: f32, half: f32) -> usize {
+    let n = n.max(1);
+    if width_for(n, tw) <= half {
+        return n;
+    }
+    let two = n.div_ceil(2);
+    if width_for(two, tw) <= half {
+        return two;
+    }
+    (((half - 2.0 * PAD + GAP) / (tw + GAP)).floor() as usize).clamp(1, two)
 }
 
 /// What the grid shows, in content coordinates (y from the grid's top).
@@ -70,6 +92,8 @@ struct Picker {
     h: f32,
     /// The columns the tiles were laid out for.
     cols_at: usize,
+    /// The columns before the window opens (see [`default_cols`]).
+    start_cols: usize,
 }
 
 impl Picker {
@@ -81,14 +105,14 @@ impl Picker {
         self.cfg.picker_group == "name"
     }
 
-    /// As many columns as the window holds; before it opens, enough for
-    /// the profiles (3 to 5).
+    /// As many columns as the window holds; before it opens, the default
+    /// (one row, or two equal ones past half the display's width).
     fn cols(&self) -> usize {
         if self.w > 0.0 {
             let tw = self.tile().0;
             return (((self.w - 2.0 * PAD + GAP) / (tw + GAP)).floor() as usize).max(1);
         }
-        self.targets.len().clamp(3, COLS)
+        self.start_cols
     }
 
     /// Lay the tiles out for the current grouping.
@@ -700,8 +724,7 @@ impl Picker {
 /// The window size for `n` targets at the configured tile size.
 fn window_size(cfg: &Config, p: &mut Picker) -> (u32, u32, f32) {
     let (tw, th, _) = tile_of(&cfg.picker_size);
-    let cols = p.cols();
-    let w = (2.0 * PAD + cols as f32 * (tw + GAP) - GAP).max(480.0);
+    let w = width_for(p.cols(), tw);
     // Room for both groupings, up to three rows and a bit (the rest scrolls).
     let mut tallest: f32 = 0.0;
     for g in ["browser", "name"] {
@@ -730,8 +753,9 @@ fn build(url: String, source: Option<String>) -> (Picker, (u32, u32), (u32, u32)
     let all = crate::browsers::detect(&cfg);
     let shown: Vec<Target> = all.iter().filter(|t| !t.hidden).cloned().collect();
     let targets = if shown.is_empty() { all } else { shown };
-    let (mut p, (w, h)) = with(url, source, targets, &cfg);
-    // The size the user dragged it to last time.
+    let half = crate::wind::work_width().unwrap_or(1920.0) / 2.0;
+    let (mut p, (w, h)) = with(url, source, targets, &cfg, half);
+    // The size the user dragged it to last time (it wins over the default).
     let min = min_size(&cfg);
     let st = config::load_state();
     let (w, h) = st.picker_window.map_or((w, h), |(sw, sh)| (sw.max(min.0), sh.max(min.1)));
@@ -742,8 +766,10 @@ fn build(url: String, source: Option<String>) -> (Picker, (u32, u32), (u32, u32)
     (p, (w, h), min)
 }
 
-/// The picker over `targets`, and the window size they want.
-fn with(url: String, source: Option<String>, targets: Vec<Target>, cfg: &Config) -> (Picker, (u32, u32)) {
+/// The picker over `targets`, and the window size they want with `half`
+/// (logical px) for half the display's width.
+fn with(url: String, source: Option<String>, targets: Vec<Target>, cfg: &Config, half: f32) -> (Picker, (u32, u32)) {
+    let start_cols = default_cols(targets.len(), tile_of(&cfg.picker_size).0, half);
     let mut p = Picker {
         host: crate::router::host_of(&url),
         url,
@@ -768,6 +794,7 @@ fn with(url: String, source: Option<String>, targets: Vec<Target>, cfg: &Config)
         w: 0.0,
         h: 0.0,
         cols_at: 0,
+        start_cols,
     };
     let (w, h, view_h) = window_size(cfg, &mut p);
     p.view_h = view_h;
@@ -779,7 +806,7 @@ fn with(url: String, source: Option<String>, targets: Vec<Target>, cfg: &Config)
 /// `k`, with the Add rule sheet open or not, as drawn.
 #[cfg(all(test, windows))]
 pub(super) fn shot(url: &str, source: &str, targets: Vec<Target>, cfg: &Config, sheet: bool, k: f32) -> crate::pixbuf::PixBuf {
-    let (mut p, (w, h)) = with(url.into(), Some(source.into()), targets, cfg);
+    let (mut p, (w, h)) = with(url.into(), Some(source.into()), targets, cfg, 960.0);
     p.select(0);
     if sheet {
         p.open_sheet();
@@ -1061,5 +1088,53 @@ mod tests {
                 s.save(&format!("lang/{lang}/picker-rule"));
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+
+    // Medium tiles: 118 wide, so n tiles take 36 + 128n - 10 px.
+    const TW: f32 = 118.0;
+
+    #[test]
+    fn one_row_while_it_fits_half_the_display() {
+        // 1920 px display: half is 960, which holds 7 tiles (922 px).
+        assert_eq!(default_cols(3, TW, 960.0), 3);
+        assert_eq!(default_cols(7, TW, 960.0), 7);
+        assert_eq!(width_for(7, TW), 922.0);
+    }
+
+    #[test]
+    fn two_equal_rows_past_half() {
+        // 8 tiles (1050 px) are past 960: two rows of 4.
+        assert_eq!(default_cols(8, TW, 960.0), 4);
+        // Odd counts split with the extra tile on the first row.
+        assert_eq!(default_cols(9, TW, 960.0), 5);
+        assert_eq!(default_cols(7, TW, 800.0), 4);
+        assert_eq!(default_cols(14, TW, 960.0), 7);
+    }
+
+    #[test]
+    fn as_many_as_fit_when_two_rows_are_still_wider() {
+        // 20 tiles: two rows of 10 (1306 px) are past 960, which holds 7.
+        assert_eq!(default_cols(20, TW, 960.0), 7);
+        // A tiny display still gets one column.
+        assert_eq!(default_cols(5, TW, 100.0), 1);
+    }
+
+    #[test]
+    fn never_narrower_than_the_header() {
+        assert_eq!(default_cols(1, TW, 960.0), 1);
+        assert_eq!(width_for(1, TW), MIN_W);
+        assert_eq!(default_cols(0, TW, 960.0), 1);
+    }
+
+    #[test]
+    fn tile_size_counts() {
+        // Large tiles (144): 6 take 898 px, 7 take 1052.
+        assert_eq!(default_cols(6, 144.0, 960.0), 6);
+        assert_eq!(default_cols(7, 144.0, 960.0), 4);
     }
 }

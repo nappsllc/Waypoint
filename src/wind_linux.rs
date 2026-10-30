@@ -649,7 +649,7 @@ fn with_slot(hwnd: Hwnd, f: impl FnOnce(&mut WinSlot)) -> bool {
     })
 }
 
-pub use window::{resize, run_window, scale};
+pub use window::{resize, run_window, scale, work_width};
 
 /// The decorated window proper (`run_window`: update dialog, Settings).
 mod window {
@@ -838,6 +838,27 @@ mod window {
             .or(mons.first())
             .map(|m| (m.x, m.y, m.w as i32, m.h as i32))
             .unwrap_or((0, 0, 1920, 1080))
+    }
+
+    /// The width of the monitor under the pointer (where `run_window`
+    /// opens), in the logical px windows are sized in.
+    pub fn work_width() -> Option<f32> {
+        init_x11();
+        unsafe {
+            let dpy = XOpenDisplay(core::ptr::null());
+            if dpy.is_null() {
+                return None;
+            }
+            let rm = XResourceManagerString(dpy);
+            let s = if rm.is_null() {
+                None
+            } else {
+                xft_scale(&core::ffi::CStr::from_ptr(rm).to_string_lossy())
+            }
+            .unwrap_or(1.0);
+            XCloseDisplay(dpy);
+            Some(monitor_under_cursor().2 as f32 / crate::uisize::apply(s))
+        }
     }
 
     /// Open a normal decorated top-level window (WM_DELETE_WINDOW, size hints,

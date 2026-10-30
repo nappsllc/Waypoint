@@ -1322,6 +1322,26 @@ pub fn run_window(spec: WindowSpec, drv: &mut dyn Driver) -> crate::anyhow::Resu
     }
 }
 
+/// The width of the work area of the monitor under the cursor (where
+/// `run_window` opens), in the logical px windows are sized in.
+pub fn work_width() -> Option<f32> {
+    unsafe {
+        let prev = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let ok = GetMonitorInfoW(mon, &mut mi).as_bool();
+        let (mut dx, mut dy) = (96u32, 96u32);
+        let dpi = if GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_ok() { dx.max(96) } else { 96 };
+        if !prev.0.is_null() {
+            SetThreadDpiAwarenessContext(prev);
+        }
+        let w = mi.rcWork.right - mi.rcWork.left;
+        (ok && w > 0).then(|| w as f32 / crate::uisize::apply(dpi as f32 / 96.0))
+    }
+}
+
 unsafe fn window_loop(spec: &WindowSpec, drv: &mut dyn Driver) -> crate::anyhow::Result<()> {
     unsafe {
         let h = HINSTANCE(module_handle()?);

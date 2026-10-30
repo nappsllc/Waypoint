@@ -604,7 +604,7 @@ fn with_slot(hwnd: Hwnd, f: impl FnOnce(&mut WinSlot)) -> bool {
 }
 
 #[cfg_attr(not(test), allow(unused_imports))]
-pub use window::{resize, run_window, scale};
+pub use window::{resize, run_window, scale, work_width};
 
 /// The decorated window proper (no caller outside tests until the update
 /// dialog / Settings land, hence the dead-code allowance). Compile-checked
@@ -735,6 +735,16 @@ mod window {
 
     fn phys(size: (f64, f64), s: f64) -> (u32, u32) {
         (((size.0 * s).round() as u32).max(1), ((size.1 * s).round() as u32).max(1))
+    }
+
+    /// The width of the display under the pointer (where `run_window`
+    /// opens), in the logical px windows are sized in.
+    pub fn work_width() -> Option<f32> {
+        let (cx, cy) = crate::capture::cursor_pos();
+        let mons = crate::capture::monitors().unwrap_or_default();
+        let m = mons.iter().find(|m| m.contains(cx, cy)).or(mons.first())?;
+        let (_, _, mw, _) = crate::capture::to_points_i((m.x, m.y, m.w, m.h));
+        Some(mw as f32 / crate::uisize::mult())
     }
 
     /// Open a normal titled NSWindow centred on the display under the
