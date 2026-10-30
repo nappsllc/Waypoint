@@ -37,6 +37,11 @@ pub trait Page {
     fn tick(&mut self) -> bool {
         false
     }
+    /// The size (logical px) the window must have for now, as for a sheet
+    /// taller than it: it grows to that and goes back once this is `None`.
+    fn needs(&self) -> Option<(u32, u32)> {
+        None
+    }
     /// The user finished dragging the window to `size` (logical px): the
     /// size to settle on instead, if any.
     fn snap(&mut self, _size: (f32, f32)) -> Option<(u32, u32)> {
@@ -57,6 +62,10 @@ struct Host<'p, P: Page> {
     closing: bool,
     sized_for: f32,
     resizable: bool,
+    /// The size before the page's [`Page::needs`] grew the window, and the
+    /// size last asked for.
+    grown: Option<(u32, u32)>,
+    asked: Option<(u32, u32)>,
 }
 
 impl<P: Page> Host<'_, P> {
@@ -91,6 +100,29 @@ impl<P: Page> Host<'_, P> {
     fn settle(&mut self) {
         if self.closing {
             wind::close(self.hwnd);
+            return;
+        }
+        if self.canvas.width() == 0 {
+            return;
+        }
+        let k = wind::scale(self.hwnd);
+        let now = ((self.canvas.width() as f32 / k).round() as u32, (self.canvas.height() as f32 / k).round() as u32);
+        let want = match (self.page.needs(), self.grown) {
+            (Some((w, h)), _) if now.0 < w || now.1 < h => {
+                self.grown.get_or_insert(now);
+                Some((now.0.max(w), now.1.max(h)))
+            }
+            (None, Some(before)) => {
+                self.grown = None;
+                Some(before)
+            }
+            _ => None,
+        };
+        if let Some(size) = want
+            && self.asked != Some(size)
+        {
+            self.asked = Some(size);
+            wind::resize(self.hwnd, size.0, size.1);
         }
     }
 }
@@ -199,6 +231,8 @@ fn run_page(page: &mut impl Page, title: &str, w: u32, h: u32, front: bool, min:
         closing: false,
         sized_for: 0.0,
         resizable: min.is_some(),
+        grown: None,
+        asked: None,
     };
     let spec = WindowSpec { title: title.into(), w, h, resizable: min.is_some(), min: min.unwrap_or((w, h)), controls: Controls::Close };
     if let Err(e) = wind::run_window(spec, &mut host) {
@@ -466,6 +500,81 @@ fn profile_icon(ui: &mut Ui, pics: &mut Pics, t: &Target, x: f32, cy: f32, d: f3
         ui.fb.fill_circle(ui.px(bx), ui.px(by), ui.px(b / 2.0 + 1.5), bg);
         profile_badge(ui, pics, t, bx, by, b);
     }
+}
+
+/// `img` over the glyph the text field just drawn leads with.
+pub(super) fn field_picture(ui: &mut Ui, img: &Img) {
+    let r = ui.last_alloc;
+    let s = ui.px(16.0);
+    let (x, y) = (r.x + ui.px(10.0), (r.y + (r.h - s) / 2.0).round());
+    let bg = ui.field_fill.unwrap_or(ui.theme.field_bg);
+    ui.fb.fill_rect(x as i32 - 1, y as i32 - 1, s as i32 + 2, s as i32 + 2, bg);
+    blit(ui, img, x, y, false);
+}
+
+/// [`profile_icon`] as one picture `d` px (physical) across plus the badge
+/// that overhangs it, on `bg`: for a dropdown's items. Without the
+/// profile's picture the badge is its colour.
+fn profile_pic(pics: &mut Pics, t: &Target, d: u32, bg: C4) -> Option<Img> {
+    let icon = pics.browser(t, d)?.clone();
+    let badge = t.profile.as_ref().is_some_and(|p| *p != t.browser);
+    let b = (d as f32 * 0.56).round();
+    let c = if badge { (d as f32 + 0.2 * b + 2.0).ceil() as u32 } else { d };
+    let mut out = Img { w: c, h: c, rgba: vec![0; (c * c * 4) as usize] };
+    let put = |out: &mut Img, x: i32, y: i32, col: [u8; 4]| {
+        if x < 0 || y < 0 || x >= out.w as i32 || y >= out.h as i32 {
+            return;
+        }
+        let i = ((y as u32 * out.w + x as u32) * 4) as usize;
+        let a = col[3] as f32 / 255.0;
+        let da = out.rgba[i + 3] as f32 / 255.0;
+        let oa = a + da * (1.0 - a);
+        for (k, &c) in col.iter().take(3).enumerate() {
+            let v = (c as f32 * a + out.rgba[i + k] as f32 * da * (1.0 - a)) / oa.max(1e-6);
+            out.rgba[i + k] = v.round() as u8;
+        }
+        out.rgba[i + 3] = (oa * 255.0).round() as u8;
+    };
+    for y in 0..icon.h {
+        for x in 0..icon.w {
+            let i = ((y * icon.w + x) * 4) as usize;
+            put(&mut out, x as i32, y as i32, [icon.rgba[i], icon.rgba[i + 1], icon.rgba[i + 2], icon.rgba[i + 3]]);
+        }
+    }
+    if !badge {
+        return Some(out);
+    }
+    // The badge's centre, its ring in the background colour, then the
+    // picture (round) or the profile's colour.
+    let (cx, cy) = (d as f32 - 0.3 * b, d as f32 - 0.3 * b);
+    let disc = |out: &mut Img, r: f32, col: C4| {
+        for y in 0..c {
+            for x in 0..c {
+                let dist = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
+                let cov = (r - dist + 0.5).clamp(0.0, 1.0);
+                if cov > 0.0 {
+                    put(out, x as i32, y as i32, [col.r, col.g, col.b, (col.a as f32 * cov) as u8]);
+                }
+            }
+        }
+    };
+    disc(&mut out, b / 2.0 + 1.5, bg);
+    match pics.picture(t, b as u32).cloned() {
+        Some(p) => {
+            let (ox, oy) = ((cx - p.w as f32 / 2.0).round() as i32, (cy - p.h as f32 / 2.0).round() as i32);
+            let r = p.w as f32 / 2.0;
+            for y in 0..p.h {
+                for x in 0..p.w {
+                    let i = ((y * p.w + x) * 4) as usize;
+                    let dist = ((x as f32 + 0.5 - r).powi(2) + (y as f32 + 0.5 - r).powi(2)).sqrt();
+                    let a = p.rgba[i + 3] as f32 * (r - dist + 0.5).clamp(0.0, 1.0);
+                    put(&mut out, ox + x as i32, oy + y as i32, [p.rgba[i], p.rgba[i + 1], p.rgba[i + 2], a as u8]);
+                }
+            }
+        }
+        None => disc(&mut out, b / 2.0, color_of(t)),
+    }
+    Some(out)
 }
 
 /// One row per profile: its icon, name, browser (and e-mail) and an on/off

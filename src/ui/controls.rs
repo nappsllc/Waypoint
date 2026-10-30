@@ -276,8 +276,10 @@ impl Ui<'_> {
     /// Choice from `items`; the list opens below the box (above when it
     /// would leave the window). Returns whether `sel` changed.
     pub fn dropdown(&mut self, id: &str, items: &[&str], sel: &mut usize) -> bool {
+        let pics = self.item_pics.take();
+        let lead = if pics.is_some() { PIC_LEAD } else { 0.0 };
         let wmax = items.iter().map(|s| tw(self, self.text_px, s)).fold(0.0, f32::max);
-        let r = self.alloc(Some((wmax + 12.0 + 16.0 + 10.0 + 12.0).max(120.0).ceil()), self.ctl_h);
+        let r = self.alloc(Some((wmax + lead + 12.0 + 16.0 + 10.0 + 12.0).max(120.0).ceil()), self.ctl_h);
         let id = id_of(id);
         let focused = self.focusable(id);
         let n = items.len();
@@ -371,7 +373,14 @@ impl Ui<'_> {
                 top = top.min(hover).max((hover + 1).saturating_sub(rows));
                 self.focus.open = Some((id, hover, lr));
                 self.focus.open_top = top;
-                self.popup = Some(Popup { r: lr, items: items[top..top + rows].iter().map(|s| s.to_string()).collect(), sel: *sel, hover, top });
+                self.popup = Some(Popup {
+                    r: lr,
+                    items: items[top..top + rows].iter().map(|s| s.to_string()).collect(),
+                    pics: pics.clone(),
+                    sel: *sel,
+                    hover,
+                    top,
+                });
             }
         } else if focused && self.enabled && n > 0 {
             for (i, vk, m) in self.keys() {
@@ -406,7 +415,10 @@ impl Ui<'_> {
         let (tc, ic) = (self.theme.text.fade(k), self.theme.icon.fade(k));
         let cy = r.y + r.h / 2.0;
         if let Some(s) = items.get(*sel) {
-            text(self, self.text_px, s, r.x + self.px(12.0), cy, tc);
+            if let Some(img) = pics.as_ref().and_then(|p| p.get(*sel)).and_then(Option::as_ref) {
+                pic(self, img, r.x + self.px(10.0), cy);
+            }
+            text(self, self.text_px, s, r.x + self.px(12.0 + lead), cy, tc);
         }
         let isz = self.px(16.0);
         let ix = r.x1() - self.px(10.0) - isz;
@@ -719,7 +731,24 @@ pub(super) fn mix(a: C4, b: C4, t: f32) -> C4 {
 /// The open dropdown list (drawn last, over everything): a popover
 /// surface with the selected item checked and the highlighted one tinted.
 /// `items` are the rows in view, the first of them item `top`.
-pub(super) fn draw_popup(ui: &mut Ui, items: &[String], r: FRect, sel: usize, hover: usize, top: usize) {
+/// Room before a dropdown item's text for its picture (logical px).
+const PIC_LEAD: f32 = 26.0;
+
+/// `img` with its left edge at `x`, centred on `cy` (physical px).
+fn pic(ui: &mut Ui, img: &crate::appicon::Img, x: f32, cy: f32) {
+    let (x0, y0) = (x.round() as i32, (cy - img.h as f32 / 2.0).round() as i32);
+    for py in 0..img.h {
+        for px in 0..img.w {
+            let i = ((py * img.w + px) * 4) as usize;
+            if img.rgba[i + 3] > 0 {
+                let c = C4::new(img.rgba[i], img.rgba[i + 1], img.rgba[i + 2], img.rgba[i + 3]);
+                ui.fb.blend_px(x0 + px as i32, y0 + py as i32, c);
+            }
+        }
+    }
+}
+
+pub(super) fn draw_popup(ui: &mut Ui, items: &[String], pics: Option<&[Option<crate::appicon::Img>]>, r: FRect, sel: usize, hover: usize, top: usize) {
     #[cfg(test)]
     super::preview::note_cover(Some(r));
     let cu = ui.chrome();
@@ -738,7 +767,14 @@ pub(super) fn draw_popup(ui: &mut Ui, items: &[String], r: FRect, sel: usize, ho
         }
         let cy = ir.y + ih / 2.0;
         let c = if i == sel { th.accent_fg } else { th.text };
-        text(ui, ui.text_px, s, ir.x + ui.px(8.0), cy, c);
+        let mut tx = ir.x + ui.px(8.0);
+        if let Some(p) = pics {
+            if let Some(Some(img)) = p.get(i) {
+                pic(ui, img, tx - ui.px(2.0), cy);
+            }
+            tx += ui.px(PIC_LEAD);
+        }
+        text(ui, ui.text_px, s, tx, cy, c);
         if i == sel {
             let isz = ui.px(16.0);
             let ix = ir.x1() - ui.px(8.0) - isz;

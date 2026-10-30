@@ -144,6 +144,9 @@ struct Sheet {
     kind: usize,
     pattern: TextState,
     target: usize,
+    /// Then route all links from the same app to the profile for a while
+    /// (the rule's `route_all`).
+    route_all: bool,
 }
 
 struct Picker {
@@ -179,6 +182,11 @@ struct Picker {
     screen: (f32, f32),
     /// The window's size before the drag (as opened, or as last snapped).
     settled: (f32, f32),
+    /// The New rule sheet's height (logical px) as last drawn.
+    sheet_h: f32,
+    /// The window's size when the sheet opened (it may grow for it): the
+    /// size to keep, not the grown one.
+    before_sheet: Option<(f32, f32)>,
 }
 
 impl Picker {
@@ -346,7 +354,8 @@ impl Picker {
         let kind = 0;
         let pattern = TextState::new(&self.suggest(RuleKind::ALL[kind]));
         let target = self.order.get(self.sel).copied().unwrap_or(0);
-        self.sheet = Some(Sheet { kind, pattern, target });
+        self.sheet = Some(Sheet { kind, pattern, target, route_all: false });
+        self.before_sheet.get_or_insert((self.w, self.h));
         self.focus_next = Some("rule_pattern");
     }
 }
@@ -373,6 +382,10 @@ impl Page for Picker {
         let tok = compact(ui);
         self.w = w;
         self.h = h;
+        // Back at the size it had before the sheet grew it.
+        if self.sheet.is_none() && self.before_sheet.is_some_and(|(bw, bh)| (bw - w).abs() < 1.0 && (bh - h).abs() < 1.0) {
+            self.before_sheet = None;
+        }
         // The window was resized: the grid follows.
         self.view_h = (h - HEAD_H - 8.0 - FOOT_H).max(40.0);
         if self.cols() != self.cols_at {
@@ -582,6 +595,7 @@ impl Page for Picker {
         });
         let mut open_sel = false;
         let mut add = false;
+        let mut hint_end = bar.x;
         ui.area(bar, |ui| {
             ui.lay.gap = 8.0;
             ui.row_rtl(|ui| {
@@ -597,8 +611,24 @@ impl Page for Picker {
                 ui.enabled = on && !self.targets.is_empty();
                 add = ui.cbutton("add_rule", tr!("picker.add_rule"), Some("plus"), false, &tok);
                 ui.enabled = on;
+                hint_end = bar.x + ui.row_free() - 12.0;
             })
         });
+        // [Shift] + click a link to always get this picker: right against
+        // Add rule, and only where it fits whole beside the icon buttons.
+        let (key, hint) = (tr!("picker.shift_key"), tr!("picker.shift_hint"));
+        let (cap_w, plus_w) = (ui.text_w(10.5, key) + 10.0, ui.text_w(11.0, " + "));
+        let hint_w = cap_w + plus_w + ui.text_w(11.0, hint);
+        let hint_x = hint_end - hint_w;
+        if hint_x >= bar.x + 2.0 * CTL + 6.0 + 14.0 {
+            let cy = bar.y + CTL / 2.0;
+            let cap = FRect { x: hint_x, y: cy - 9.0, w: cap_w, h: 18.0 };
+            let pc = phys(ui, cap);
+            ui.fb.stroke_rounded(pc, ui.px(4.0), ui.px(1.0), tok.sep);
+            ui.text_at(10.5, key, ui.px(cap.x + 5.0), ui.px(cy), tok.tx3, false);
+            ui.text_at(11.0, " + ", ui.px(cap.x1()), ui.px(cy), tok.tx3, false);
+            ui.text_at(11.0, hint, ui.px(cap.x1() + plus_w), ui.px(cy), tok.tx3, false);
+        }
         if open_sel && let Some(&t) = self.order.get(self.sel) {
             self.open(t);
         }
@@ -630,6 +660,11 @@ impl Page for Picker {
 
     fn done(&self) -> bool {
         self.chosen.is_some() || self.cancel || self.settings
+    }
+
+    /// The sheet, with a margin above and below it.
+    fn needs(&self) -> Option<(u32, u32)> {
+        self.sheet.as_ref().map(|_| (self.w.round() as u32, (self.sheet_h + 24.0).ceil() as u32))
     }
 
     /// After a drag: exactly whole tiles and the usual margins (see
@@ -703,6 +738,20 @@ impl Picker {
     /// [profile]", whether it matches this link, Cancel / Add and open.
     fn paint_sheet(&mut self, ui: &mut Ui, tok: &Tok, w: f32, h: f32) {
         let names: Vec<String> = self.targets.iter().map(|t| t.label()).collect();
+        // Each profile's icon for the Open in list, and the rule's site or
+        // app icon for its field.
+        let d = ui.px(18.0).round() as u32;
+        let profiles: Vec<Option<Img>> = self.targets.clone().iter().map(|t| profile_pic(&mut self.pics, t, d, ui.theme.field_bg)).collect();
+        let lead = self.sheet.as_ref().map(|sh| {
+            let kind = RuleKind::ALL[sh.kind];
+            let px = ui.px(16.0) as u32;
+            if kind == RuleKind::Source {
+                ("window", self.pics.app(sh.pattern.text.trim(), px).cloned())
+            } else {
+                let host = crate::favicon::host_of(kind, &sh.pattern.text);
+                ("globe", host.and_then(|h| self.pics.site(&h, px).cloned()))
+            }
+        });
         let Some(sh) = self.sheet.as_mut() else {
             return;
         };
@@ -712,7 +761,12 @@ impl Picker {
         let msg_w = cw - 40.0 - label_w - 20.0;
         let msgs = [tr!("picker.rule.type"), tr!("rule.hint.domain"), tr!("common.bad_regex"), tr!("picker.rule.matches"), tr!("picker.rule.no_match")];
         let msg_lines = msgs.iter().map(|m| wrap(m, msg_w, |s| ui.text_w(11.5, s)).len()).max().unwrap_or(1).max(1);
-        let ch = 236.0 + 15.0 * (msg_lines - 1) as f32;
+        // The route-all checkbox and the note under it.
+        let route_label = format!("{} {}", tr!("profile.route"), trn!("profile.minutes", crate::config::ROUTE_MINUTES));
+        let note = wrap(tr!("profile.route_help"), cw - 40.0 - label_w - 26.0, |s| ui.text_w(11.5, s));
+        let route_h = CTL + 2.0 + 15.0 * note.len() as f32 + 8.0;
+        let ch = 236.0 + route_h + 15.0 * (msg_lines - 1) as f32;
+        self.sheet_h = ch;
         let card = FRect { x: ((w - cw) / 2.0).round(), y: ((h - ch) / 2.0).round(), w: cw, h: ch };
         ui.modal_card(card);
         fill_rounded(ui, card, 12.0, tok.win);
@@ -746,18 +800,33 @@ impl Picker {
         let mut tsel = sh.target;
         ui.area(FRect { x: x + label_w, y: y2, w: inner - label_w, h: CTL }, |ui| {
             ui.row(|ui| {
+                ui.item_pics = Some(std::rc::Rc::new(profiles));
                 ui.width(inner - label_w).dropdown("rule_target", &refs, &mut tsel);
             })
         });
         sh.target = tsel;
+        // [x] Then route all links here for 2 min, and what that is for.
+        let yr = y2 + CTL + 10.0;
+        let mut route_all = sh.route_all;
+        ui.area(FRect { x: x + label_w, y: yr, w: inner - label_w, h: CTL }, |ui| {
+            ui.row(|ui| ui.checkbox("rule_route_all", &route_label, &mut route_all, tok))
+        });
+        sh.route_all = route_all;
+        for (i, l) in note.iter().enumerate() {
+            ui.text_at(11.5, l, ui.px(x + label_w + 24.0), ui.px(yr + CTL + 6.0 + 15.0 * i as f32), tok.tx2, false);
+        }
         // The pattern field last, so the dropdown lists draw over nothing
         // that comes after them.
         let mut st = std::mem::take(&mut sh.pattern);
         let example = RuleKind::ALL[sh.kind].example();
         ui.area(pattern_area, |ui| {
             ui.placeholder = Some(example);
+            ui.field_icon = lead.as_ref().map(|l| l.0);
             ui.text_field("rule_pattern", &mut st);
         });
+        if let Some((_, Some(img))) = &lead {
+            field_picture(ui, img);
+        }
         if kind_changed {
             sh.kind = k;
             let kind = RuleKind::ALL[k];
@@ -769,13 +838,14 @@ impl Picker {
         };
         sh.pattern = st;
         let kind = RuleKind::ALL[sh.kind];
-        let rule = Rule::new(
+        let mut rule = Rule::new(
             kind,
             sh.pattern.text.trim().to_string(),
             self.targets.get(sh.target).map(|t| t.id.clone()).unwrap_or_default(),
         );
+        rule.route_all = sh.route_all;
         // Does it match this link?
-        let y3 = y2 + CTL + 16.0;
+        let y3 = y2 + CTL + 16.0 + route_h;
         let bad_regex = kind == RuleKind::Regex && crate::regex::Regex::new(&rule.pattern).is_err();
         let matches = !rule.pattern.is_empty() && crate::router::rule_matches(&rule, &self.url, &self.host, self.source.as_deref());
         let (msg, c, icon) = if rule.pattern.is_empty() {
@@ -896,6 +966,8 @@ fn with(url: String, source: Option<String>, targets: Vec<Target>, cfg: &Config,
         start_cols: 1,
         screen,
         settled: (0.0, 0.0),
+        sheet_h: 0.0,
+        before_sheet: None,
     };
     let (tw, th, _) = p.tile();
     p.start_cols = default_cols(&p.group_sizes(), tw, th, !p.by_name(), screen.0 / 2.0);
@@ -916,6 +988,13 @@ pub(super) fn shot(url: &str, source: &str, targets: Vec<Target>, cfg: &Config, 
     }
     let mut s = super::sim::Sim::new(p, w, h, k);
     s.frame();
+    // As the window grows for the sheet.
+    if let Some((_, need)) = s.page.needs()
+        && need > h
+    {
+        s = super::sim::Sim::new(s.page, w, need, k);
+        s.frame();
+    }
     std::mem::take(&mut s.img)
 }
 
@@ -924,7 +1003,9 @@ pub(super) fn shot(url: &str, source: &str, targets: Vec<Target>, cfg: &Config, 
 pub fn run(url: String, source: Option<String>) {
     let (mut p, (w, h), min) = build(url, source);
     run_page(&mut p, tr!("picker.title"), w, h, true, Some(min));
-    let now = (p.w.round() as u32, p.h.round() as u32);
+    // The size the user gave it, not one grown for the sheet.
+    let (pw, ph) = p.before_sheet.unwrap_or((p.w, p.h));
+    let now = (pw.round() as u32, ph.round() as u32);
     if p.w > 0.0 && now != (w, h) {
         let mut st = config::load_state();
         st.picker_window = Some(now);

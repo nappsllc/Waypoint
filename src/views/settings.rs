@@ -1204,16 +1204,6 @@ fn load_app_paths() -> HashMap<String, Option<PathBuf>> {
         .collect()
 }
 
-/// `img` over the glyph the text field just drawn leads with.
-fn field_picture(ui: &mut Ui, img: &Img) {
-    let r = ui.last_alloc;
-    let s = ui.px(16.0);
-    let (x, y) = (r.x + ui.px(10.0), (r.y + (r.h - s) / 2.0).round());
-    let bg = ui.field_fill.unwrap_or(ui.theme.field_bg);
-    ui.fb.fill_rect(x as i32 - 1, y as i32 - 1, s as i32 + 2, s as i32 + 2, bg);
-    blit(ui, img, x, y, false);
-}
-
 /// Show Settings until it is closed.
 pub fn run() {
     update::clean_up();

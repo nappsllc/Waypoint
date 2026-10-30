@@ -360,6 +360,8 @@ pub struct Out {
 struct Popup {
     r: FRect,
     items: Vec<String>,
+    /// Each item's picture (all of them, not only the rows shown).
+    pics: Option<std::rc::Rc<Vec<Option<crate::appicon::Img>>>>,
     sel: usize,
     hover: usize,
     /// First item shown (the list scrolls when the window is too short).
@@ -387,6 +389,9 @@ pub struct Ui<'a> {
     pub radius: f32,
     /// An icon drawn at the left inside the next text field (taken by it).
     pub field_icon: Option<&'static str>,
+    /// Pictures the next dropdown's items lead with, in its box and its
+    /// list (taken by it), drawn at their own size.
+    pub item_pics: Option<std::rc::Rc<Vec<Option<crate::appicon::Img>>>>,
     /// Muted text the next text field shows while it is empty (taken by it).
     pub placeholder: Option<&'static str>,
     /// The next text field is a secret (taken by it): dots for its
@@ -454,6 +459,7 @@ impl<'a> Ui<'a> {
             radius: 8.0,
             ctl_h: layout::H,
             field_icon: None,
+            item_pics: None,
             placeholder: None,
             masked: false,
             field_fill: None,
@@ -515,7 +521,7 @@ impl<'a> Ui<'a> {
             self.focus.set(None, false); // its control is gone (other tab, hidden)
         }
         if let Some(p) = self.popup.take() {
-            controls::draw_popup(&mut self, &p.items, p.r, p.sel, p.hover, p.top);
+            controls::draw_popup(&mut self, &p.items, p.pics.as_deref().map(|v| v.as_slice()), p.r, p.sel, p.hover, p.top);
         }
         if self.fb.mirror {
             self.fb.flip();
