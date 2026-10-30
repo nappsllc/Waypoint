@@ -99,7 +99,12 @@ Get the file for your system from
   code signature. SmartScreen asks once: *More info* → *Run anyway*.
 - `waypoint-<version>-windows-x64.exe`: the portable exe. Put it somewhere
   permanent and open it.
-- Microsoft Store: coming.
+- [Microsoft Store](https://apps.microsoft.com/detail/9ND6S5NQJX6C):
+  *Waypoint Link Router*, updated by the Store.
+
+Uninstalling (Settings → Apps, or *Uninstall Waypoint* in the Start menu)
+removes Waypoint from the browser list and asks whether to keep your
+settings. `uninstall.exe /S` keeps them, `/S /PURGE` removes them.
 
 You don't need the Visual C++ runtime. The exe links the C runtime
 statically and uses only what Windows 10 and 11 already have.
@@ -151,8 +156,20 @@ with / ends with / matches a pattern / matches a regex / App is] →
 you right away whether the rule matches. Choose *Add and open* and this
 link opens too.
 
-Drag the window's edge to resize it. The tiles reflow, and Waypoint
-remembers the size for next time.
+The picker opens with every profile in one row, up to half the width of
+your screen; past that, in two equal rows. Drag its edge or corner to
+resize it: when you let go it settles on whole tiles (a tile only partly
+in view doesn't count, so drag past all of it to add a column), and
+Waypoint remembers that size for next time.
+
+Grouped by browser, a browser can start its own line: tick it under
+*Settings → General → Start on a new line*.
+
+```
+Chrome  ■ ■ ■
+Edge    ■ ■
+Firefox ■
+```
 
 To get the picker even when a rule matches, hold **Shift** while you click
 the link. That's how you use another account: Shift+click an app's
@@ -342,6 +359,7 @@ Everything is in one file, saved as you change it:
   "unwrapLinks": true,
   "pickerSize": "medium",
   "pickerGroup": "browser",
+  "newLine": ["Edge", "Firefox"],
   "keepInTray": false,
   "autoUpdate": true,
   "theme": "system"
