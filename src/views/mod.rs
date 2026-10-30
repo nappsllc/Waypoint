@@ -132,10 +132,10 @@ impl<P: Page> Driver for Host<'_, P> {
             Ev::ResizeEnd => {
                 let k = wind::scale(self.hwnd);
                 let now = (self.canvas.width() as f32 / k, self.canvas.height() as f32 / k);
-                if let Some((w, h)) = self.page.snap(now) {
-                    if (w as f32 - now.0).abs() >= 1.0 || (h as f32 - now.1).abs() >= 1.0 {
-                        wind::resize_after_drag(self.hwnd, w, h);
-                    }
+                if let Some((w, h)) = self.page.snap(now)
+                    && ((w as f32 - now.0).abs() >= 1.0 || (h as f32 - now.1).abs() >= 1.0)
+                {
+                    wind::resize_after_drag(self.hwnd, w, h);
                 }
             }
             Ev::Timer => {
