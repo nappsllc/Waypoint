@@ -133,10 +133,12 @@ FunctionEnd
 
 Section "Uninstall"
   ; This install's tray icon holds its exe open; the Store build's (same
-  ; name, another path) keeps running.
-  nsExec::Exec `powershell -NoProfile -NonInteractive -Command "Get-Process waypoint -ErrorAction SilentlyContinue | Where-Object { $$_.Path -eq '$INSTDIR\${PRODUCT_EXE}' } | Stop-Process -Force"`
+  ; name, another path) keeps running. Win32_Process, not Get-Process: this
+  ; 32-bit uninstaller starts the 32-bit PowerShell, which cannot read a
+  ; 64-bit process's path.
+  nsExec::Exec `powershell -NoProfile -NonInteractive -Command "Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -eq '$INSTDIR\${PRODUCT_EXE}' } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force }"`
   Pop $0
-  Sleep 500
+  Sleep 1000
 
   ; What --register wrote (the same keys platform::unregister removes; not
   ; run through the exe, which would open Default apps), and the login item.
