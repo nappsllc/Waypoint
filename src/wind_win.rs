@@ -1024,6 +1024,8 @@ struct WinState<'a> {
     /// The edge or corner being dragged (WM_SIZING's WMSZ_*), 0 for none:
     /// kept until the drag's [`resize_after_drag`] has used it.
     edge: core::cell::Cell<u32>,
+    /// The client size when a move or resize began.
+    drag_from: core::cell::Cell<(u32, u32)>,
 }
 
 /// The native frame for `controls`: always a caption with a system menu
@@ -1238,11 +1240,14 @@ unsafe extern "system" fn wndproc_window(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
                 resize_client(hwnd, st, wp.0 as u32, lp.0 as u32);
                 return LRESULT(0);
             }
-            WM_ENTERSIZEMOVE => st.edge.set(0),
+            WM_ENTERSIZEMOVE => {
+                st.edge.set(0);
+                st.drag_from.set(st.size.get());
+            }
             WM_SIZING => st.edge.set(wp.0 as u32),
             WM_EXITSIZEMOVE => {
-                // A drag of an edge or corner (not a move) ended.
-                if st.edge.get() != 0 && st.ready.get() {
+                // A drag of an edge or corner ended (a move keeps the size).
+                if (st.edge.get() != 0 || st.size.get() != st.drag_from.get()) && st.ready.get() {
                     (*st.drv).on_event(Ev::ResizeEnd);
                 }
             }
@@ -1405,6 +1410,7 @@ unsafe fn window_loop(spec: &WindowSpec, drv: &mut dyn Driver) -> crate::anyhow:
             lang: core::cell::Cell::new(crate::i18n::generation()),
             title: core::cell::RefCell::new(crate::wind::Title::new(&spec.title)),
             edge: core::cell::Cell::new(0),
+            drag_from: core::cell::Cell::new((0, 0)),
         };
         let hwnd = CreateWindowExW(
             ex_style,
