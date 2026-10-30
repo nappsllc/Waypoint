@@ -34,7 +34,7 @@ impl Welcome {
     fn finish(&mut self, settings: bool) {
         let _ = config::save(&self.cfg);
         let mut st = config::load_state();
-        st.welcomed = true;
+        st.set_welcomed(true);
         let _ = config::save_state(&st);
         self.end = Some(settings);
     }

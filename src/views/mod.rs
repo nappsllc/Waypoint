@@ -493,9 +493,10 @@ fn set_hidden(cfg: &mut crate::config::Config, t: &mut Target, hide: Option<bool
     }
 }
 
-/// Opened by hand: the welcome the first time, Settings after that.
+/// Opened by hand: the welcome the first time (per build: the Store build
+/// shares the state but still has to be made the default), Settings after.
 pub fn run_home() {
-    if !crate::config::load_state().welcomed {
+    if !crate::config::load_state().welcomed_here() {
         if welcome::run() {
             settings::run();
         }

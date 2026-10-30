@@ -172,7 +172,7 @@ fn main() {
     }
     if flag("--welcome") {
         let mut st = config::load_state();
-        st.welcomed = false;
+        st.set_welcomed(false);
         let _ = config::save_state(&st);
     }
     if flag("--settings") || flag("--welcome") {

@@ -131,13 +131,49 @@ pub fn save(cfg: &Config) -> Result<(), String> {
     write("config.json", cfg.to_json())
 }
 
+/// Running as the Store (MSIX) build.
+pub fn store_build() -> bool {
+    #[cfg(windows)]
+    return crate::win32::package_aumid().is_some();
+    #[cfg(not(windows))]
+    false
+}
+
+impl State {
+    /// This build has shown its welcome.
+    pub fn welcomed_here(&self) -> bool {
+        self.welcomed_for(store_build())
+    }
+
+    fn welcomed_for(&self, store: bool) -> bool {
+        if store { self.welcomed_store } else { self.welcomed }
+    }
+
+    /// Mark this build's welcome shown (or due again).
+    pub fn set_welcomed(&mut self, on: bool) {
+        self.set_welcomed_for(store_build(), on);
+    }
+
+    fn set_welcomed_for(&mut self, store: bool, on: bool) {
+        if store {
+            self.welcomed_store = on;
+        } else {
+            self.welcomed = on;
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct State {
     pub last: Option<LastOpen>,
     /// Linux: the default browser before we took over, restored on unregister.
     pub previous_default: Option<String>,
-    /// The first-run welcome was shown (finished or skipped).
+    /// The first-run welcome was shown (finished or skipped) by the
+    /// unsigned build.
     pub welcomed: bool,
+    /// Likewise by the Store build, which shares this file but has to be
+    /// made the default browser on its own.
+    pub welcomed_store: bool,
     /// The picker's size as the user last dragged it (logical px).
     pub picker_window: Option<(u32, u32)>,
     /// When updates were last looked for (Unix seconds) and the newest
@@ -363,6 +399,7 @@ impl State {
             ("last", last),
             ("previousDefault", self.previous_default.clone().into()),
             ("welcomed", self.welcomed.into()),
+            ("welcomedStore", self.welcomed_store.into()),
             ("pickerWindow", win),
             ("updateChecked", self.update_checked.into()),
             ("updateLatest", self.update_latest.clone().into()),
@@ -383,6 +420,7 @@ impl State {
             last,
             previous_default: str_of(v, "previousDefault"),
             welcomed: v.get("welcomed").and_then(Value::as_bool).unwrap_or(false),
+            welcomed_store: v.get("welcomedStore").and_then(Value::as_bool).unwrap_or(false),
             picker_window: v.get("pickerWindow").and_then(|p| {
                 let n = |k: &str| u32::try_from(p.get(k)?.as_i64()?).ok();
                 Some((n("w")?, n("h")?))
@@ -423,5 +461,20 @@ mod tests {
         // Saved with the new keys: as saved.
         let c = Config::from_json(&json::parse(r#"{"rules":[{"kind":"source","pattern":"k","target":"x","routeAll":false,"routeMinutes":1}]}"#).unwrap());
         assert_eq!((c.rules[0].route_all, c.rules[0].minutes), (false, 1));
+    }
+
+    #[test]
+    fn each_build_shows_its_own_welcome() {
+        // State written before the Store build: welcomed by the unsigned one.
+        let mut st = State::from_json(&json::parse(r#"{"welcomed":true}"#).unwrap());
+        assert!(st.welcomed_for(false));
+        assert!(!st.welcomed_for(true), "the Store build still welcomes");
+        st.set_welcomed_for(true, true);
+        let back = State::from_json(&json::parse(&st.to_json().pretty()).unwrap());
+        assert!(back.welcomed_for(true) && back.welcomed_for(false));
+        // --welcome in one build leaves the other's as it was.
+        let mut st = back;
+        st.set_welcomed_for(true, false);
+        assert!(!st.welcomed_for(true) && st.welcomed_for(false));
     }
 }
