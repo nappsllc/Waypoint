@@ -4,6 +4,7 @@
 ;   /DSIGN                 signs the installer and uninstaller with sign.ps1
 ;                          (WINDOWS_CERT_PFX_FILE, WINDOWS_CERT_PASSWORD)
 ; Output: dist\waypoint-<version>-setup<OUTSUFFIX>.exe
+; Uninstall: /S keeps the settings in %APPDATA%\Waypoint; /S /PURGE removes them.
 !ifndef PRODUCT_VERSION
   !define PRODUCT_VERSION "0.1.7"
 !endif
@@ -22,6 +23,7 @@ SetCompressor /SOLID lzma
 
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
+!include "nsDialogs.nsh"
 
 !ifdef SIGN
   !finalize 'powershell -NoProfile -ExecutionPolicy Bypass -File "${__FILEDIR__}\sign.ps1" "%1"'
@@ -49,7 +51,12 @@ Page directory
 Page components
 Page instfiles
 UninstPage uninstConfirm
+UninstPage custom un.KeepPage un.KeepLeave
 UninstPage instfiles
+
+; 1: leave %APPDATA%\Waypoint (settings, rules, state, languages, icons).
+Var KeepSettings
+Var KeepBox
 
 Section "${PRODUCT_DISPLAY} (required)" SecMain
   SectionIn RO
@@ -92,13 +99,53 @@ Section "Make Waypoint the default browser" SecDefault
   ${EndIf}
 SectionEnd
 
+Function un.onInit
+  StrCpy $KeepSettings 1
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/PURGE" $1
+  ${IfNot} ${Errors}
+    StrCpy $KeepSettings 0
+  ${EndIf}
+FunctionEnd
+
+Function un.KeepPage
+  nsDialogs::Create 1018
+  Pop $0
+  ${NSD_CreateLabel} 0 0 100% 36u "Your settings, rules and the list of browsers are in $APPDATA\${PRODUCT_DISPLAY}. Keep them to pick up where you left off if you install ${PRODUCT_DISPLAY} again (the Microsoft Store version uses them too)."
+  Pop $0
+  ${NSD_CreateCheckbox} 0 42u 100% 12u "Keep my settings"
+  Pop $KeepBox
+  ${If} $KeepSettings == 1
+    ${NSD_Check} $KeepBox
+  ${EndIf}
+  nsDialogs::Show
+FunctionEnd
+
+Function un.KeepLeave
+  ${NSD_GetState} $KeepBox $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $KeepSettings 1
+  ${Else}
+    StrCpy $KeepSettings 0
+  ${EndIf}
+FunctionEnd
+
 Section "Uninstall"
-  ; What --register wrote (the same keys platform::unregister removes).
+  ; This install's tray icon holds its exe open; the Store build's (same
+  ; name, another path) keeps running.
+  nsExec::Exec `powershell -NoProfile -NonInteractive -Command "Get-Process waypoint -ErrorAction SilentlyContinue | Where-Object { $$_.Path -eq '$INSTDIR\${PRODUCT_EXE}' } | Stop-Process -Force"`
+  Pop $0
+  Sleep 500
+
+  ; What --register wrote (the same keys platform::unregister removes; not
+  ; run through the exe, which would open Default apps), and the login item.
   DeleteRegKey HKCU "Software\Clients\StartMenuInternet\${PRODUCT_DISPLAY}"
   DeleteRegKey HKCU "Software\Classes\WaypointURL"
   DeleteRegKey HKCU "Software\Classes\WaypointHTML"
   DeleteRegKey HKCU "Software\Classes\waypoint"
   DeleteRegValue HKCU "Software\RegisteredApplications" "${PRODUCT_DISPLAY}"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCT_DISPLAY}"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 
   Delete "$INSTDIR\${PRODUCT_EXE}"
@@ -112,5 +159,7 @@ Section "Uninstall"
   RMDir "$SMPROGRAMS\${PRODUCT_DISPLAY}"
   DeleteRegKey HKCU "${UNINST_KEY}"
   DeleteRegKey HKCU "Software\${PRODUCT_DISPLAY}"
-  ; Settings (%APPDATA%\Waypoint\config.json) are the user's and stay.
+  ${If} $KeepSettings == 0
+    RMDir /r "$APPDATA\${PRODUCT_DISPLAY}"
+  ${EndIf}
 SectionEnd
