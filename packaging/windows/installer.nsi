@@ -6,7 +6,7 @@
 ; Output: dist\waypoint-<version>-setup<OUTSUFFIX>.exe
 ; Uninstall: /S keeps the settings in %APPDATA%\Waypoint; /S /PURGE removes them.
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "0.1.7"
+  !define PRODUCT_VERSION "0.1.8"
 !endif
 !ifndef OUTSUFFIX
   !define OUTSUFFIX ""
