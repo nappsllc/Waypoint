@@ -226,6 +226,9 @@ pub fn spawn_self(args: &[&str]) {
         crate::testenv::spawned(args);
         return;
     }
+    // While we are in front, so that its window may come to the front.
+    #[cfg(windows)]
+    allow_foreground();
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::process::Command::new(exe).args(args).spawn();
     }

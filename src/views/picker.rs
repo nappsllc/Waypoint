@@ -573,6 +573,10 @@ impl Page for Picker {
                 }
                 if ui.width(CTL).cbutton("settings", "", Some("set-sliders"), false, &tok) {
                     self.settings = true;
+                    // Settings starts once the picker has closed, when it is
+                    // no longer in front to hand the focus on.
+                    #[cfg(windows)]
+                    crate::platform::allow_foreground();
                 }
             })
         });

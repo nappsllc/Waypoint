@@ -105,6 +105,12 @@ impl<P: Page> Driver for Host<'_, P> {
             crate::platform::bring_to_front(hwnd.0 as *mut std::ffi::c_void);
             #[cfg(target_os = "linux")]
             crate::platform::bring_to_front(hwnd.0);
+        } else {
+            // Opened by another Waypoint (the picker's or the tray's
+            // Settings), which let it take the focus: take it, without
+            // staying on top as the picker does.
+            #[cfg(windows)]
+            wind::raise(hwnd);
         }
     }
 
