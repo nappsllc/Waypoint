@@ -688,6 +688,10 @@ impl Page for Picker {
     }
 
     fn tick(&mut self) -> bool {
+        // The icons and pictures the first frame had no time for.
+        if self.pics.load_the_rest() {
+            return true;
+        }
         // "Copied" turns back into "Copy link".
         match self.copied {
             Some(t) if t.elapsed().as_millis() >= 1500 => {
@@ -919,7 +923,9 @@ fn min_size(cfg: &Config) -> (u32, u32) {
 /// smallest size.
 fn build(url: String, source: Option<String>) -> (Picker, (u32, u32), (u32, u32)) {
     let cfg = config::load();
+    crate::trace::mark("config loaded");
     let all = crate::browsers::detect(&cfg);
+    crate::trace::mark(&format!("browsers detected ({} profiles)", all.len()));
     let shown: Vec<Target> = all.iter().filter(|t| !t.hidden).cloned().collect();
     let targets = if shown.is_empty() { all } else { shown };
     let screen = crate::wind::work_size().unwrap_or((1920.0, 1040.0));
@@ -927,6 +933,7 @@ fn build(url: String, source: Option<String>) -> (Picker, (u32, u32), (u32, u32)
     // The size the user dragged it to last time (it wins over the default).
     let min = min_size(&cfg);
     let st = config::load_state();
+    crate::trace::mark("laid out, state loaded");
     let (w, h) = st.picker_window.map_or((w, h), |(sw, sh)| (sw.max(min.0), sh.max(min.1)));
     p.settled = (w as f32, h as f32);
     // Start on the profile used last.
@@ -952,7 +959,8 @@ fn with(url: String, source: Option<String>, targets: Vec<Target>, cfg: &Config,
         scroll: 0.0,
         view_h: 0.0,
         th: crate::theme::resolve(cfg),
-        pics: Pics::default(),
+        // The first frame loads icons for 60 ms at most, then shows.
+        pics: Pics { until: Some(std::time::Instant::now() + std::time::Duration::from_millis(60)), ..Pics::default() },
         sheet: None,
         chosen: None,
         cancel: false,

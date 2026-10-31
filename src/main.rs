@@ -26,6 +26,7 @@ mod sha256;
 mod sni;
 #[cfg(test)]
 mod testenv;
+mod trace;
 mod tray;
 #[cfg(target_os = "linux")]
 mod tray_linux;
@@ -136,6 +137,7 @@ fn register(_quiet: bool) -> Result<String, String> {
 }
 
 fn main() {
+    trace::mark("main");
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |f: &str| args.iter().any(|a| a == f);
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();

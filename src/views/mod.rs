@@ -83,6 +83,7 @@ impl<P: Page> Host<'_, P> {
             let mut ui = Ui::new(fb, &th, &self.input, &mut self.focus, &mut clip, k, area);
             self.page.paint(&mut ui, (area.w, area.h));
             let out = ui.finish();
+            crate::trace::once("first frame drawn");
             // A click or key may have changed what the page shows: one more pass.
             let acted = self.input.released.is_some() || !self.input.keys.is_empty();
             self.input.end_frame();
@@ -129,6 +130,7 @@ impl<P: Page> Host<'_, P> {
 
 impl<P: Page> Driver for Host<'_, P> {
     fn on_create(&mut self, hwnd: Hwnd) {
+        crate::trace::mark("window created");
         self.hwnd = hwnd;
         if self.front {
             #[cfg(windows)]
@@ -203,6 +205,7 @@ impl<P: Page> Driver for Host<'_, P> {
             self.out = PixBuf::new(self.canvas.width(), self.canvas.height());
         }
         self.out.as_raw_mut().copy_from_slice(self.canvas.as_raw());
+        crate::trace::once("first frame shown");
         Some(&mut self.out)
     }
 
@@ -372,15 +375,36 @@ fn compact(ui: &mut Ui) -> Tok {
 #[derive(Default)]
 struct Pics {
     cache: HashMap<String, Option<Img>>,
+    /// Until then, icons and pictures not loaded yet are left for later
+    /// (the window shows first; on a cold disk reading them takes long).
+    until: Option<std::time::Instant>,
+    /// Some were left for later.
+    pub(super) waiting: bool,
 }
 
 impl Pics {
+    /// Load what is left from now on, and draw again if any was.
+    fn load_the_rest(&mut self) -> bool {
+        self.until = None;
+        std::mem::take(&mut self.waiting)
+    }
+
+    /// Whether loading `key` now is left for later.
+    fn later(&mut self, key: &str) -> bool {
+        let late = !self.cache.contains_key(key) && self.until.is_some_and(|t| std::time::Instant::now() >= t);
+        self.waiting |= late;
+        late
+    }
+
     fn browser(&mut self, t: &Target, px: u32) -> Option<&Img> {
         // One icon per program (every Chrome profile shares Chrome's).
         let key = format!("b{px}:{}", t.launch.app_bundle.as_deref().unwrap_or(&t.launch.exe).display());
+        if self.later(&key) {
+            return None;
+        }
         self.cache
             .entry(key)
-            .or_insert_with(|| crate::appicon::browser(t, px * 2).map(|i| crate::appicon::resample(&i, px)))
+            .or_insert_with(|| crate::trace::time(|| format!("icon of {}", t.browser), || crate::appicon::browser(t, px * 2).map(|i| crate::appicon::resample(&i, px))))
             .as_ref()
     }
 
@@ -422,7 +446,13 @@ impl Pics {
     fn picture(&mut self, t: &Target, px: u32) -> Option<&Img> {
         let path = t.picture.as_ref()?;
         let key = format!("p{px}:{}", path.display());
-        self.cache.entry(key).or_insert_with(|| crate::appicon::png(path).map(|i| crate::appicon::resample(&i, px))).as_ref()
+        if self.later(&key) {
+            return None;
+        }
+        self.cache
+            .entry(key)
+            .or_insert_with(|| crate::trace::time(|| format!("picture of {}", display_name(t)), || crate::appicon::png(path).map(|i| crate::appicon::resample(&i, px))))
+            .as_ref()
     }
 }
 
@@ -457,6 +487,10 @@ fn browser_icon(ui: &mut Ui, pics: &mut Pics, t: &Target, x: f32, y: f32, size: 
     let (ox, oy) = (ui.px(x), ui.px(y));
     if let Some(img) = pics.browser(t, px) {
         blit(ui, img, ox, oy, false);
+        return;
+    }
+    // Not loaded yet: nothing rather than the stand-in for a moment.
+    if pics.waiting {
         return;
     }
     let r = FRect { x, y, w: size, h: size };

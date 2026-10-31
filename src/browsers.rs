@@ -53,7 +53,9 @@ struct Spec {
 
 pub fn detect(cfg: &Config) -> Vec<Target> {
     let mut out: Vec<Target> = Vec::new();
-    for spec in specs() {
+    let specs = crate::trace::time(|| "browser list".into(), specs);
+    for spec in specs {
+        let t0 = std::time::Instant::now();
         let Some(exe) = spec.exes.iter().find(|p| present(p)) else { continue };
         let (exe, bundle) = split_bundle(exe);
         let launch = |args: Vec<String>| Launch { exe: exe.clone(), args, app_bundle: bundle.clone() };
@@ -106,12 +108,16 @@ pub fn detect(cfg: &Config) -> Vec<Target> {
                 picture: None,
             });
         }
+        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        if ms >= 1.0 {
+            crate::trace::mark(&format!("{} ({} profiles, {ms:.1} ms)", spec.name, out.len() - before));
+        }
     }
 
     #[cfg(windows)]
-    windows_registry_browsers(&mut out);
+    crate::trace::time(|| "browsers in the registry".into(), || windows_registry_browsers(&mut out));
     #[cfg(windows)]
-    store_browsers(&mut out);
+    crate::trace::time(|| "Store browsers".into(), || store_browsers(&mut out));
 
     for c in &cfg.custom_browsers {
         out.push(custom_target(c));
