@@ -1,4 +1,6 @@
-//! `WAYPOINT_TRACE=1`: how long starting takes, one line per phase
+//! `WAYPOINT_TRACE=1`, or a file named `trace` in the config folder (for
+//! the Store build, which Windows starts without the shell's variables):
+//! how long starting takes, one line per phase
 //! appended to `startup.log` in the config folder: milliseconds since the
 //! process was created (so the time Windows spends loading and scanning
 //! the exe counts too), then the phase. Off (one load per mark) when the
@@ -19,8 +21,11 @@ struct Log {
 fn log() -> Option<&'static Log> {
     static LOG: OnceLock<Option<Log>> = OnceLock::new();
     LOG.get_or_init(|| {
-        std::env::var_os("WAYPOINT_TRACE").filter(|v| !v.is_empty() && v != "0")?;
         let dir = crate::config::dir();
+        let on = std::env::var_os("WAYPOINT_TRACE").is_some_and(|v| !v.is_empty() && v != "0");
+        if !on && !dir.join("trace").exists() {
+            return None;
+        }
         let _ = std::fs::create_dir_all(&dir);
         let mut file = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("startup.log")).ok()?;
         let args: Vec<String> = std::env::args().skip(1).collect();
