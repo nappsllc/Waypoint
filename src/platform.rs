@@ -516,25 +516,31 @@ pub fn unregister() -> Result<String, String> {
 pub fn is_default() -> bool {
     use crate::win32::reg::*;
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let aumid = crate::win32::package_aumid();
-    ["UserChoiceLatest", "UserChoice"].iter().any(|leaf| {
-        let Ok(prog) = hkcu
-            .open_subkey(format!(r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\{leaf}"))
-            .and_then(|k| k.get_value::<String, _>("ProgId"))
-        else {
-            return false;
-        };
-        match &aumid {
-            // A packaged handler's ProgId is AppX<hash>; its Application key
-            // names the app it belongs to.
-            Some(id) => RegKey::predef(HKEY_CLASSES_ROOT)
-                .open_subkey(format!(r"{prog}\Application"))
-                .and_then(|k| k.get_value::<String, _>("AppUserModelID"))
-                .is_ok_and(|v| v.eq_ignore_ascii_case(id)),
-            None => prog == PROG_ID,
-        }
-    })
+    let base = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https";
+    let read = |key: &str, value: &str| hkcu.open_subkey(format!(r"{base}\{key}")).and_then(|k| k.get_value::<String, _>(value)).ok();
+    let Some(prog) = default_prog(read) else { return false };
+    match crate::win32::package_aumid() {
+        // A packaged handler's ProgId is AppX<hash>; its Application key
+        // names the app it belongs to.
+        Some(id) => RegKey::predef(HKEY_CLASSES_ROOT)
+            .open_subkey(format!(r"{prog}\Application"))
+            .and_then(|k| k.get_value::<String, _>("AppUserModelID"))
+            .is_ok_and(|v| v.eq_ignore_ascii_case(&id)),
+        None => prog == PROG_ID,
+    }
 }
+
+/// The ProgId Windows opens https links with, from the keys under
+/// `UrlAssociations\https` (`read(key, value)`): newer Windows 11 keeps it
+/// in `UserChoiceLatest\ProgId` and leaves the older `UserChoice` (often
+/// still Edge) behind, which no longer counts once that is there.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn default_prog(read: impl Fn(&str, &str) -> Option<String>) -> Option<String> {
+    [(r"UserChoiceLatest\ProgId", "ProgId"), ("UserChoiceLatest", "ProgId"), ("UserChoice", "ProgId")]
+        .iter()
+        .find_map(|(key, value)| read(key, value).filter(|p| !p.is_empty()))
+}
+
 
 #[cfg(windows)]
 fn notify_assoc_changed() {
@@ -685,4 +691,29 @@ pub fn unregister() -> Result<String, String> {
 pub fn is_default() -> bool {
     run("xdg-settings", &["get", "default-web-browser"]).as_deref() == Some(DESKTOP_ID)
         || run("xdg-mime", &["query", "default", "x-scheme-handler/https"]).as_deref() == Some(DESKTOP_ID)
+}
+
+#[cfg(test)]
+mod default_tests {
+    use super::default_prog;
+
+    fn reg<'a>(keys: &'a [(&'a str, &'a str)]) -> impl Fn(&str, &str) -> Option<String> + 'a {
+        move |key, value| keys.iter().find(|(k, _)| *k == format!(r"{key}\{value}")).map(|(_, v)| v.to_string())
+    }
+
+    #[test]
+    fn newer_windows_keeps_the_choice_under_user_choice_latest() {
+        // Krot (Windows 11, build 26300): Waypoint chosen, the old key still Edge.
+        let keys = [(r"UserChoiceLatest\ProgId\ProgId", "WaypointURL"), (r"UserChoice\ProgId", "MSEdgeHTM")];
+        assert_eq!(default_prog(reg(&keys)).as_deref(), Some("WaypointURL"));
+    }
+
+    #[test]
+    fn older_windows_keeps_it_in_user_choice() {
+        let keys = [(r"UserChoice\ProgId", "WaypointURL")];
+        assert_eq!(default_prog(reg(&keys)).as_deref(), Some("WaypointURL"));
+        let keys = [(r"UserChoiceLatest\ProgId", "ChromeHTML"), (r"UserChoice\ProgId", "WaypointURL")];
+        assert_eq!(default_prog(reg(&keys)).as_deref(), Some("ChromeHTML"));
+        assert_eq!(default_prog(reg(&[])), None);
+    }
 }
